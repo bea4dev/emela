@@ -434,6 +434,7 @@ fn registers_file_watchers_when_the_client_can() {
         globs,
         [
             ("**/*.emel", None),
+            ("**/*.emelx", None),
             ("**/Pome.toml", None),
             ("**/Pome.lock", None),
         ]
