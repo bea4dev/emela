@@ -1,5 +1,18 @@
 # .emelx の実験（Project Calyx）
 
+## calyx-reloaded
+
+このブランチ `calyx-reloaded` は，`experiment-emelx` の Calyx を今の main に取り込んだ改良版．native の UI（[AntiWebUI](https://github.com/bea4dev/AntiWebUI)）を Emela で書くために使う．ライブラリは別のリポジトリ `antiwebui-emelx` にある．
+
+`experiment-emelx` から変わったこと
+
+- main（0.29.3 の後，`a12cc075`）を取り込んだ．Tasks，Queue，generator，`Io`，`ensure` と一緒に `.emelx` を使える
+- 状態は，書くのに券が要る `ReactiveState` にし，循環をコンパイルエラーにする（`antiwebui-emelx` の側）．下の `examples/calyx` は，元の `State` を使う JS の版のまま，今の std に合わせた
+- 既定値を書けない所の診断を，E2115 から E2190（仮）に変えた．E2115 は仕様で別の意味になった
+- main に未マージの修正 emela-lang/emela#1331 を取り込んだ．券のように使える範囲が決まった型を操作の引数に取る総称の effect で，build が止まるのを直す
+
+以下は `experiment-emelx` のときの文書．
+
 Emela のソースに markup（XML 風の木）を書けるようにし，その上で UI を作れるかを確かめた実験．このブランチ `experiment-emelx` は emela のハードフォークで，main には戻さない．言語とコンパイラにも手を入れているので，試すときはこのブランチでコンパイラをビルドする．
 
 ```emel

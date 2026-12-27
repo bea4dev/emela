@@ -1281,7 +1281,7 @@ fn on_page() -> () uses { Dom, Async } {
 ## Then the components are interrupted. On a server, a browser is sent this HTML and starts the
 ## same app over it with `run`.
 pub fn render[R](app: Node[R]) -> String uses { Dom, Async, R } {
-  (_, page) = State.run("", || { hosted(app, || take_page()) })
+  (_, page) = State.run("", || hosted(app, || take_page()))
   page
 }
 
