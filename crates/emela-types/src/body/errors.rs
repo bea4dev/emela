@@ -727,6 +727,39 @@ impl BodyInfer<'_> {
         }
     }
 
+    /// The least sets that satisfy `lowers`.
+    fn settled(&mut self, lowers: &FxHashMap<RowVar, Vec<Lower>>) -> FxHashMap<RowVar, Row> {
+        let mut solution: FxHashMap<RowVar, Row> = FxHashMap::default();
+        loop {
+            let mut changed = false;
+            for (v, entries) in lowers {
+                for lower in entries {
+                    let atoms = match &lower.elem {
+                        RowElem::Var(w) => solution.get(w).cloned().unwrap_or_default(),
+                        e => self.ctx.resolve_row(&Row::from_elems([e.clone()])),
+                    };
+                    for a in atoms.elems() {
+                        let kept = match lower.keep {
+                            Keep::All => true,
+                            Keep::NotQuantified => !is_quantified(a),
+                        };
+                        if !kept || self.removed(a, &lower.minus) {
+                            continue;
+                        }
+                        let target = solution.entry(*v).or_default();
+                        if !target.contains(a) {
+                            target.insert(a.clone());
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                return solution;
+            }
+        }
+    }
+
     /// Computes the least solution of the constraints collected so far. Also records where each
     /// capability first entered each set variable ([`BodyInfer::cap_provenance`]).
     fn solve_round(&mut self, row_diffs: &[RowDiff]) {
@@ -745,6 +778,9 @@ impl BodyInfer<'_> {
 
         // Lower bounds of set variables.
         let mut lowers: FxHashMap<RowVar, Vec<Lower>> = FxHashMap::default();
+        // Those that more than one set variable could take, with all of these: the first one takes
+        // it unless another constraint has one of them take it.
+        let mut choices: Vec<(Vec<RowVar>, Lower)> = Vec::new();
         for diff in row_diffs.iter().cloned() {
             lowers.entry(diff.dst).or_default().push(Lower {
                 elem: RowElem::Var(diff.src),
@@ -760,10 +796,9 @@ impl BodyInfer<'_> {
             let sub = self.ctx.resolve_row(&c.sub);
             let sup = self.ctx.resolve_row(&c.sup);
             let declared = self.is_declared_local_set(c);
-            let var = (sup.vars().find(|v| !restrained.contains(v)))
-                .or_else(|| sup.vars().next())
-                .filter(|_| !declared);
-            match var {
+            let mut vars: Vec<RowVar> = sup.vars().filter(|_| !declared).collect();
+            vars.sort_by_key(|v| restrained.contains(v));
+            match vars.first().copied() {
                 Some(v) => {
                     // What the other set has besides its set variable need not go into the
                     // variable: its effects, capabilities and set type parameters.
@@ -775,7 +810,7 @@ impl BodyInfer<'_> {
                         .collect();
                     for e in sub.elems() {
                         if !self.contains_elem(c.kind, &sup, e) {
-                            lowers.entry(v).or_default().push(Lower {
+                            let lower = Lower {
                                 elem: e.clone(),
                                 minus: minus.clone(),
                                 keep: Keep::All,
@@ -783,7 +818,12 @@ impl BodyInfer<'_> {
                                     Origin::Coerce { span, .. } => *span,
                                     _ => None,
                                 },
-                            });
+                            };
+                            if vars.len() == 1 {
+                                lowers.entry(v).or_default().push(lower);
+                            } else {
+                                choices.push((vars.clone(), lower));
+                            }
                         }
                     }
                 }
@@ -811,6 +851,21 @@ impl BodyInfer<'_> {
                         }
                         self.ctx.set_origin(saved.0, saved.1);
                     }
+                }
+            }
+        }
+
+        if !choices.is_empty() {
+            let settled = self.settled(&lowers);
+            for (vars, lower) in choices {
+                let taken = vars.iter().any(|v| match &lower.elem {
+                    RowElem::Var(w) => lowers.get(v).is_some_and(|entries| {
+                        (entries.iter()).any(|l| matches!(l.elem, RowElem::Var(x) if x == *w))
+                    }),
+                    e => settled.get(v).is_some_and(|row| row.contains(e)),
+                });
+                if !taken {
+                    lowers.entry(vars[0]).or_default().push(lower);
                 }
             }
         }

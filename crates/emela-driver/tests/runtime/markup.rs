@@ -558,3 +558,74 @@ fn main() {{
         assert!(codes(leaks).contains(&"E4405".to_owned()), "{leaks}");
     }
 }
+
+/// Markup is an expression wherever one can be: bound to a name, as an argument, on either side.
+#[test]
+fn markup_is_an_expression_anywhere() {
+    let main = "\
+import Html.{fragment, p, text}
+import Std.Console.{Console, SystemConsole}
+
+fn main() {
+  with SystemConsole {
+    console <- Console
+    one = <p>1</p>
+    both: String = <>#{one}<p>2</p></>
+    console.print_line(both)
+  }
+}
+";
+    let (code, stdout) = run_project(
+        "bound",
+        &[("app/src/html.emel", HTML), ("app/src/main.emelx", main)],
+    );
+    assert_eq!(
+        (code, stdout.trim_end()),
+        (0, "&lt;p&gt;1&lt;/p&gt;<p>2</p>")
+    );
+}
+
+/// A part that is written with its type passes its children on: `M` of what it calls is what the
+/// children say, and not all that the result type has besides `R`.
+#[test]
+fn a_part_with_a_type_passes_its_children_on() {
+    let src = "\
+effect Screen {
+  fn draw(text: String) -> ()
+}
+
+pub opaque type Node[M](mount: fn() -> () fails {} uses { M })
+
+pub fn container[M, R: Immediate](
+  settings: fn() -> Int fails {} uses { R },
+  children: List[fn() -> Node[M] fails {} uses { R }],
+) -> Node[{ Screen, M, R }] {
+  Node(mount: || {
+    screen <- Screen
+    screen.draw(\"#{settings()}\")
+    children.each(|child| child().mount())
+  })
+}
+
+pub fn column[M, R: Immediate](
+  children: List[fn() -> Node[M] fails {} uses { R }],
+  style: fn() -> Int fails {} uses { R } = || 0,
+) -> Node[{ Screen, M, R }] {
+  container(|| style() + 1, children)
+}
+
+pub fn pressed[M, R: Immediate, Q: Immediate](
+  on: fn() -> () fails {} uses { Q },
+  children: List[fn() -> Node[M] fails {} uses { R }],
+) -> Node[{ Screen, M, R, Q }] {
+  Node(mount: || {
+    on()
+    column(children, || 2).mount()
+  })
+}
+
+fn main() { () }
+";
+    let none: [&str; 0] = [];
+    assert_eq!(check_codes(&[("app/src/main.emelx", src)]), none);
+}
