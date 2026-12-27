@@ -447,7 +447,7 @@ fn main() {
 
 /// `scoped with` needs statements after it (E1511), and `use` alone in a set stands in the result
 /// of a function type that receives a capability (E1512). `@opens` names a top-level fn that takes
-/// the body of the with (E1513), and what `with` opens so is not a handler elsewhere.
+/// the body of the with (E1513), and what `with` opens so is not a handler elsewhere (E2106).
 #[test]
 fn scoped_with_and_opens_are_checked() {
     let src = "\
@@ -477,17 +477,10 @@ layer All { Cell() }
 fn main() { () }
 ";
     let codes = check_codes(&[("app/src/main.emel", src)]);
-    assert_eq!(codes, ["E1513", "E1513", "E1511", "E1512", "E1512"]);
-    // The syntax errors above hide those of name resolution.
-    let src = "\
-@opens(Cell)
-fn cell(body: fn(Int) -> Int) -> Int { body(1) }
-
-layer All { Cell() }
-
-fn main() { () }
-";
-    assert_eq!(check_codes(&[("app/src/main.emel", src)]), ["E2106"]);
+    assert_eq!(
+        codes,
+        ["E1513", "E1513", "E1511", "E1512", "E1512", "E2106"]
+    );
 }
 
 /// A capability that a function type gives may be in the result only where the type says so.
