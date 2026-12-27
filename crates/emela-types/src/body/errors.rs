@@ -781,6 +781,8 @@ impl BodyInfer<'_> {
         // Those that more than one set variable could take, with all of these: the first one takes
         // it unless another constraint has one of them take it.
         let mut choices: Vec<(Vec<RowVar>, Lower)> = Vec::new();
+        // The fixed sets that a set variable is contained in. What is not in them goes to another.
+        let mut ceilings: FxHashMap<RowVar, Vec<(SetKind, Row)>> = FxHashMap::default();
         for diff in row_diffs.iter().cloned() {
             lowers.entry(diff.dst).or_default().push(Lower {
                 elem: RowElem::Var(diff.src),
@@ -831,6 +833,11 @@ impl BodyInfer<'_> {
                     // A declared set of a local fn holds the sets of its parameters, which the
                     // body uses through them: they are not bounded by it.
                     upper.extend(sub.vars().filter(|v| !sup.contains(&RowElem::Var(*v))));
+                    if !declared {
+                        for v in sub.vars() {
+                            ceilings.entry(v).or_default().push((c.kind, sup.clone()));
+                        }
+                    }
                     // A tag with set type arguments is contained when its sets are contained in
                     // those of the other tag (`InferCtx::same_tag`). Comparing them adds those
                     // constraints; add them here too, so that they are solved and checked like
@@ -856,6 +863,33 @@ impl BodyInfer<'_> {
         }
 
         if !choices.is_empty() {
+            // What a set variable is contained in is contained in the ceilings of that.
+            loop {
+                let mut added = Vec::new();
+                for (v, entries) in &lowers {
+                    let Some(above) = ceilings.get(v) else {
+                        continue;
+                    };
+                    for lower in entries.iter().filter(|l| l.minus.is_empty()) {
+                        if let RowElem::Var(w) = lower.elem {
+                            let below = ceilings.get(&w);
+                            let new = above
+                                .iter()
+                                .filter(|c| below.is_none_or(|b| !b.contains(c)));
+                            added.extend(new.map(|c| (w, c.clone())));
+                        }
+                    }
+                }
+                if added.is_empty() {
+                    break;
+                }
+                for (w, ceiling) in added {
+                    let all = ceilings.entry(w).or_default();
+                    if !all.contains(&ceiling) {
+                        all.push(ceiling);
+                    }
+                }
+            }
             let settled = self.settled(&lowers);
             for (vars, lower) in choices {
                 let taken = vars.iter().any(|v| match &lower.elem {
@@ -865,7 +899,20 @@ impl BodyInfer<'_> {
                     e => settled.get(v).is_some_and(|row| row.contains(e)),
                 });
                 if !taken {
-                    lowers.entry(vars[0]).or_default().push(lower);
+                    // Of another variable, all that it can become has to fit.
+                    let most = match &lower.elem {
+                        RowElem::Var(w) => ceilings.get(w).cloned().unwrap_or_default(),
+                        e => vec![(SetKind::Effects, Row::from_elems([e.clone()]))],
+                    };
+                    let free = vars.iter().find(|v| {
+                        (ceilings.get(v).into_iter().flatten()).all(|(kind, row)| {
+                            (most.iter()).any(|(_, most)| {
+                                (most.elems().iter()).all(|e| self.contains_elem(*kind, row, e))
+                            })
+                        })
+                    });
+                    let v = *free.unwrap_or(&vars[0]);
+                    lowers.entry(v).or_default().push(lower);
                 }
             }
         }

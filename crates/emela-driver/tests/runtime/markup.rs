@@ -629,3 +629,55 @@ fn main() { () }
     let none: [&str; 0] = [];
     assert_eq!(check_codes(&[("app/src/main.emelx", src)]), none);
 }
+
+/// What `widen` adds to the set of its argument goes to the parameter for that, and not to the one
+/// that the argument fixes, also through another call.
+#[test]
+fn what_a_fixed_set_cannot_hold_goes_to_the_other_parameter() {
+    let src = "\
+enum Job[M] {
+  Stays(fn() -> () fails {} uses { M })
+}
+
+enum Node[M] {
+  Written(String)
+  Made(fn() -> List[Job[M]] fails {} uses { M })
+}
+
+fn mount[M](node: Node[M]) -> List[Job[M]] uses { M } {
+  node match {
+    Written(_) -> []
+    Made(make) -> make()
+  }
+}
+
+fn widen[M, R](jobs: List[Job[M]]) -> List[Job[{ M, R }]] {
+  jobs.map(|job| {
+    Stays(run) = job
+    Stays(|| run())
+  })
+}
+
+fn mount_all[M, R](children: List[fn() -> Node[M] fails {} uses { R }]) -> List[Job[{ M, R }]]
+  uses { M, R } {
+  children.flat_map(|child| {
+    node = child()
+    jobs = mount(node)
+    more = widen(jobs)
+    more
+  })
+}
+
+fn container[M, R](children: List[fn() -> Node[M] fails {} uses { R }]) -> Node[{ M, R }] {
+  Made(|| {
+    all = mount_all(children)
+    more = widen(all)
+    more
+  })
+}
+
+fn main() { () }
+";
+    let none: [&str; 0] = [];
+    assert_eq!(check_codes(&[("app/src/main.emel", src)]), none);
+}
