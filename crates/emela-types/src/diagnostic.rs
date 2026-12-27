@@ -247,6 +247,10 @@ pub enum DiagnosticKind {
         /// Where Io comes from, when it is one of `effects` (`[effect.host-access]`).
         io: Option<Box<IoSource>>,
     },
+    /// W4410 (experimental): an effect that the arguments of a call use by name is provided
+    /// again inside `callee`, so they reach that provider (`check::shadowing`). `effect` is
+    /// displayed (`State[Model]`).
+    EffectShadowedInCallee { effect: SmolStr, callee: SmolStr },
     /// A function value's R not contained in the expected function type's R (E4301, spec 9.2).
     /// `expected` and `found` are displayed effect sets (`{ Logger, Clock }`, or `{}` if empty).
     EffectSetMismatch {

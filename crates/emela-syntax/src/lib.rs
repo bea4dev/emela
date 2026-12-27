@@ -15,7 +15,7 @@ use std::fmt::Write;
 use rowan::{GreenNode, NodeOrToken};
 
 pub use diagnostic::{Diagnostic, DiagnosticCode};
-pub use lexer::{Lexed, Token, lex, lex_with};
+pub use lexer::{Lexed, Token, lex, lex_markup, lex_with};
 pub use syntax_kind::SyntaxKind;
 pub use validation::loop_init_type_help;
 
@@ -100,7 +100,78 @@ pub fn parse(src: &str) -> Parse {
 }
 
 pub fn parse_with(src: &str, features: SyntaxFeatures) -> Parse {
-    let lexed = lex_with(src, features);
+    parse_lexed(src, lex_with(src, features))
+}
+
+/// Parses the source of a `.emelx` file, in which markup can be written (experimental, Project
+/// Calyx). Without markup the tree is the same as [`parse`]'s.
+pub fn parse_markup(src: &str) -> Parse {
+    parse_markup_with(src, SyntaxFeatures::default())
+}
+
+pub fn parse_markup_with(src: &str, features: SyntaxFeatures) -> Parse {
+    parse_lexed(src, lex_markup(src, features))
+}
+
+/// [`parse_markup`] for a path ending in `.emelx`, [`parse`] otherwise.
+pub fn parse_path(path: &std::path::Path, src: &str) -> Parse {
+    parse_path_with(path, src, SyntaxFeatures::default())
+}
+
+pub fn parse_path_with(path: &std::path::Path, src: &str, features: SyntaxFeatures) -> Parse {
+    if path.extension().is_some_and(|e| e == MARKUP_EXTENSION) {
+        parse_markup_with(src, features)
+    } else {
+        parse_with(src, features)
+    }
+}
+
+/// The extension of source files in which markup can be written (experimental).
+pub const MARKUP_EXTENSION: &str = "emelx";
+
+/// The value of one piece of markup text (a MARKUP_TEXT token), `first` and `last` telling
+/// whether it starts or ends its MARKUP_TEXT_RUN (experimental, `.emelx` only).
+///
+/// Normalizes one piece of text. Lines are split at line breaks; whitespace next to a line
+/// break is removed, lines left empty are dropped, and the rest are joined with one space. A
+/// line break at the start of the first piece or at the end of the last piece leaves nothing;
+/// one between a piece and an interpolation becomes a space.
+pub fn normalize_markup_text(text: &str, first: bool, last: bool) -> String {
+    if !text.contains('\n') {
+        return text.to_owned();
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let n = lines.len();
+    let mut kept: Vec<&str> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let mut line = line.trim_end_matches('\r');
+        if i > 0 {
+            line = line.trim_start_matches([' ', '\t']);
+        }
+        if i + 1 < n {
+            line = line.trim_end_matches([' ', '\t']);
+        }
+        if !line.is_empty() {
+            kept.push(line);
+        }
+    }
+    let mut out = kept.join(" ");
+    // A line break next to an interpolation separates words.
+    let starts_with_break = lines[0].trim_matches([' ', '\t', '\r']).is_empty();
+    let ends_with_break = lines[n - 1].trim_matches([' ', '\t']).is_empty();
+    if !first && starts_with_break {
+        out.insert(0, ' ');
+    }
+    if !last && ends_with_break && !out.ends_with(' ') {
+        out.push(' ');
+    }
+    if out.trim().is_empty() && (first || last) {
+        return String::new();
+    }
+    out
+}
+
+fn parse_lexed(src: &str, lexed: Lexed) -> Parse {
     let mut p = parser::Parser::new(src, &lexed.tokens);
     parser::root(&mut p);
     let (green, mut parse_diagnostics) = parser::build(src, &lexed.tokens, p.finish());
@@ -169,3 +240,19 @@ impl rowan::Language for EmelaLanguage {
 pub type SyntaxNode = rowan::SyntaxNode<EmelaLanguage>;
 pub type SyntaxToken = rowan::SyntaxToken<EmelaLanguage>;
 pub type SyntaxElement = rowan::SyntaxElement<EmelaLanguage>;
+
+#[cfg(test)]
+mod markup_text_tests {
+    use super::normalize_markup_text as normalize;
+
+    #[test]
+    fn whitespace() {
+        assert_eq!(normalize("hello world", true, true), "hello world");
+        assert_eq!(normalize("\n    hello\n  ", true, true), "hello");
+        assert_eq!(normalize("\n  a\n  b\n", true, true), "a b");
+        assert_eq!(normalize("\n    Count: ", true, false), "Count: ");
+        assert_eq!(normalize("\n  ", false, true), "");
+        assert_eq!(normalize("\n  ", true, true), "");
+        assert_eq!(normalize("\n  and\n  ", false, false), " and ");
+    }
+}

@@ -20,6 +20,7 @@ use smol_str::SmolStr;
 use crate::check::analysis::Analysis;
 use crate::check::program::TypedProgram;
 use crate::ide::documentation::{def_at, doc_text, module_docs};
+use crate::source::SourceFile;
 
 /// The documentation of one module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,15 +83,15 @@ pub fn collect_docs(program: &TypedProgram, analysis: &Analysis, core: bool) -> 
         .iter()
         .filter(|&(m, _)| analysis.modules.is_core(m) == core && !analysis.modules.is_dependency(m))
         .filter(|&(m, _)| !analysis.modules.is_rootstock(m))
-        .map(|(m, &file)| collect_module(program, m, analysis.sources[file].text()))
+        .map(|(m, &file)| collect_module(program, m, &analysis.sources[file]))
         .collect();
     modules.sort_by(|a, b| a.name.cmp(&b.name));
     modules
 }
 
-fn collect_module(program: &TypedProgram, module: ModuleId, text: &str) -> DocModule {
+fn collect_module(program: &TypedProgram, module: ModuleId, source: &SourceFile) -> DocModule {
     let mut items = Vec::new();
-    let tree = emela_syntax::parse(text).tree();
+    let tree = emela_syntax::parse_path(source.path(), source.text()).tree();
     let docs = module_docs(&tree);
     for item in tree.items() {
         let (kind, is_pub, name) = match &item {
@@ -290,13 +291,19 @@ fn fn_signature(program: &TypedProgram, def: DefId, sig: &FnSig) -> Option<Strin
         text.push_str(&format!("[{}]", written.join(", ")));
     }
 
+    let defaults = hir.param_defaults.get(def);
     let args: Vec<String> = signature
         .labels
         .iter()
         .zip(&f.params)
-        .map(|(label, ty)| {
+        .enumerate()
+        .map(|(i, (label, ty))| {
+            let value = defaults
+                .and_then(|d| d.iter().find(|(j, _)| *j == i))
+                .map(|(_, v)| format!(" = {v}"))
+                .unwrap_or_default();
             format!(
-                "{}: {}",
+                "{}: {}{value}",
                 label.as_deref().unwrap_or("_"),
                 ty.display_with(cons, params)
             )

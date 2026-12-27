@@ -6,6 +6,7 @@
 mod exprs;
 mod generators;
 mod loops;
+mod markup;
 mod strings;
 mod types;
 
@@ -38,6 +39,7 @@ pub(crate) fn lower_item(resolver: &mut Resolver<'_>, pending: Pending) {
         member_label: None,
         effect_aliases: FxHashMap::default(),
         alias_receiver: false,
+        alias_argument: false,
         uses: Vec::new(),
         use_binds: FxHashMap::default(),
         region: 0,
@@ -46,9 +48,14 @@ pub(crate) fn lower_item(resolver: &mut Resolver<'_>, pending: Pending) {
         inner_names: Vec::new(),
         call_update: None,
         fors: Vec::new(),
+        defaults_allowed: false,
     };
     let item = match &pending.item {
         ast::Item::Import(_) => return,
+        ast::Item::Fn(f) if lower.r.default_fns.contains_key(&pending.def) => {
+            let index = lower.r.default_fns[&pending.def];
+            Item::Fn(lower.default_fn_item(pending.def, f, index))
+        }
         ast::Item::Fn(f) => {
             let bodyless = f.body().is_none();
             lower
@@ -187,6 +194,10 @@ struct Lower<'r, 'a> {
     effect_aliases: FxHashMap<LocalId, (Res, Vec<TypeId>)>,
     /// Set while the base of `x.op` is lowered: a reference to an effect alias is allowed there.
     alias_receiver: bool,
+    /// Set while an argument of a call that is a bare name is lowered: an effect alias is allowed
+    /// there too, and passes the capability of the name E (experimental, the replacement for
+    /// `f(use E)`, W4401).
+    alias_argument: bool,
     /// The `use E` expressions of the item, reported at its end (W4401).
     uses: Vec<DeprecatedUse>,
     /// The variables bound to `use E` in the item ([`UseBind`]).
@@ -208,6 +219,9 @@ struct Lower<'r, 'a> {
     /// The bodies of `for`s and of functions around the expression, innermost last
     /// (`lower/generators.rs`).
     fors: Vec<generators::ForScope>,
+    /// Set while the parameters of a top-level fn are lowered: only they may have a default
+    /// value (experimental).
+    defaults_allowed: bool,
 }
 
 /// The handler whose init is being lowered ([`Lower::init_of`]).
@@ -424,10 +438,58 @@ impl Lower<'_, '_> {
         self.type_params.pop();
     }
 
+    /// The hidden fn that gives the default value of the parameter `index` of `f`
+    /// ([`Resolver::param_defaults`], experimental): `fn f$p[<the type parameters of f>]() -> T
+    /// fails {} uses {} { <the default value> }`. The value sees the type parameters of `f` and
+    /// the names of the module, not the other parameters.
+    fn default_fn_item(&mut self, def: DefId, f: &ast::FnDecl, index: usize) -> FnItem {
+        let type_params = self.type_params(def, f.type_params());
+        let param = f.param_list().and_then(|l| l.params().nth(index));
+        let range = param
+            .as_ref()
+            .map_or(f.syntax().text_range(), |p| p.syntax().text_range());
+        let ret = param
+            .as_ref()
+            .and_then(|p| p.ty())
+            .map(|t| self.lower_type(&t));
+        self.push_scope();
+        let body = param
+            .and_then(|p| p.default_value())
+            .map(|v| self.expr(v.syntax()));
+        self.pop_scope();
+        self.pop_type_params();
+        let span = self.span(range);
+        FnItem {
+            sig: FnSig {
+                type_params,
+                params: Vec::new(),
+                ret,
+                fails: Some(ErrorSet {
+                    items: Vec::new(),
+                    span,
+                }),
+                uses: Some(EffectSet {
+                    items: Vec::new(),
+                    span,
+                }),
+                is_suspend: false,
+            },
+            body,
+            is_external: false,
+            is_pure: false,
+            externals: Vec::new(),
+            is_intrinsic: false,
+            exports: Vec::new(),
+            entries: Vec::new(),
+        }
+    }
+
     fn fn_item(&mut self, def: DefId, f: &ast::FnDecl) -> FnItem {
         let type_params = self.type_params(def, f.type_params());
         self.push_scope();
+        self.defaults_allowed = true;
         let params = self.params(f.param_list(), LocalKind::Param);
+        self.defaults_allowed = false;
         let sig = self.signature(f.syntax(), type_params, params, f.is_suspend());
         let body = f.body().map(|b| self.block(&b));
         self.pop_scope();
@@ -555,6 +617,15 @@ impl Lower<'_, '_> {
                 continue;
             };
             let ty = param.ty().map(|t| self.lower_type(&t));
+            // The value itself is lowered into the hidden fn ([`Self::default_fn_item`]).
+            if let Some(value) = param.default_value()
+                && !self.defaults_allowed
+            {
+                self.error(
+                    value.syntax().text_range(),
+                    DiagnosticKind::DefaultValueNotAllowed,
+                );
+            }
             let local = self.bind(&mut binder, name, local_kind, range);
             let borrowed = param
                 .syntax()

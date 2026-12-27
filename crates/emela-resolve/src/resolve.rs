@@ -136,6 +136,12 @@ pub(crate) struct Resolver<'a> {
     inner_handlers: FxHashMap<DefId, Vec<(DefId, Option<DefId>)>>,
     /// The variants of each enum, in declaration order: the scope of the enum (`[data.enum]`).
     variants: FxHashMap<DefId, Vec<DefId>>,
+    /// The parameters of a top-level fn that have a default value (experimental): the index, the
+    /// name and the hidden fn that gives the value. A call that names the fn and does not pass
+    /// such a parameter gets a call of the hidden fn as that argument.
+    pub(crate) param_defaults: FxHashMap<DefId, Vec<(usize, SmolStr, DefId)>>,
+    /// The hidden fns of [`Self::param_defaults`], with the index of their parameter.
+    pub(crate) default_fns: FxHashMap<DefId, usize>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -255,6 +261,8 @@ impl<'a> Resolver<'a> {
             labels: FxHashSet::default(),
             inner_handlers: FxHashMap::default(),
             variants,
+            param_defaults: FxHashMap::default(),
+            default_fns: FxHashMap::default(),
             diagnostics: Vec::new(),
         }
     }
@@ -669,6 +677,43 @@ impl<'a> Resolver<'a> {
             }
             if let ast::Item::Handler(it) = &item {
                 self.collect_inner_handlers(module, def, it);
+            }
+            if let ast::Item::Fn(it) = &item {
+                let mut written = Vec::new();
+                for (index, param) in it.param_list().iter().flat_map(|l| l.params()).enumerate() {
+                    let (Some(token), Some(value)) = (param.name(), param.default_value()) else {
+                        continue;
+                    };
+                    written.push((index, value.syntax().text().to_string().into()));
+                    let (pname, prange) = token_name(&token);
+                    // `$` never occurs in Emela names, so the hidden fn cannot clash.
+                    let hidden = self.alloc_def(
+                        module,
+                        format!("{name}${pname}").into(),
+                        prange,
+                        DefKind::Fn,
+                        None,
+                    );
+                    self.program.defs[hidden].is_pub = is_pub;
+                    // Nothing in the source is its name: the parameter's name belongs to the
+                    // parameter (hover, go to definition).
+                    self.program.defs[hidden].span = None;
+                    self.param_defaults
+                        .entry(def)
+                        .or_default()
+                        .push((index, pname, hidden));
+                    self.default_fns.insert(hidden, index);
+                    pending.push(Pending {
+                        module,
+                        def: hidden,
+                        item: item.clone(),
+                        children: Vec::new(),
+                        ctor: None,
+                    });
+                }
+                if !written.is_empty() {
+                    self.program.param_defaults.insert(def, written);
+                }
             }
             if matches!(kind, DefKind::Effect | DefKind::Trait) {
                 self.members.insert(def, children.clone());

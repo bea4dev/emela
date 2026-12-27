@@ -52,6 +52,9 @@ pub const AMBIGUOUS_VARIANT: &str = "E2114";
 /// A name of the bundled std by its old name, or Deferred, which Queue replaces (`[task.group]`,
 /// `[task.queue]`).
 pub const RENAMED_IN_STD: &str = "E2115";
+/// Experimental (default values of parameters); not in the specification. The number is
+/// provisional, and away from those that the specification gives next.
+pub const DEFAULT_VALUE_NOT_ALLOWED: &str = "E2190";
 pub const SHADOWED_BY_TYPE_PARAM: &str = "W2101";
 pub const SHADOWS_PRELUDE: &str = "W2102";
 
@@ -230,6 +233,8 @@ pub const CAPABILITY_ON_SET: &str = "E4408";
 pub const JOIN_THROUGH_CAPABILITY: &str = "E4409";
 /// `[effect.use]`: `use E` written as an expression is deprecated.
 pub const DEPRECATED_USE: &str = "W4401";
+/// Experimental (an effect provided again inside the callee); not in the specification.
+pub const EFFECT_SHADOWED_IN_CALLEE: &str = "W4410";
 
 // E50xx: `@external`
 pub const MISSING_EXTERNAL_TARGET: &str = "E5001";

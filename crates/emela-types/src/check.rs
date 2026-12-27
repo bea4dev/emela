@@ -30,6 +30,7 @@ mod host_use;
 pub(crate) mod program_types;
 mod public_absence;
 mod scc;
+mod shadowing;
 mod unused_type_params;
 mod waiting_handlers;
 
@@ -271,6 +272,8 @@ pub fn check_program_with(program: &Program, options: &CheckOptions) -> ProgramT
         &mut types.diags,
     );
     types.sigs = sigs;
+    let shadowed = shadowing::check(program, &types);
+    types.diags.extend(shadowed);
     types
 }
 

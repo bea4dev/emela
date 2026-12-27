@@ -57,7 +57,8 @@ impl Frontend for ParseOnly {
         let parse = if source.path().starts_with(CORE_DIR) {
             parse_core(source.text())
         } else {
-            emela_syntax::parse_with(source.text(), features)
+            // `.emelx` files can hold markup (experimental).
+            emela_syntax::parse_path_with(source.path(), source.text(), features)
         };
         let diagnostics = parse
             .diagnostics()

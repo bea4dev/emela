@@ -23,7 +23,7 @@ impl Lower<'_, '_> {
     }
 
     /// `Missing` if absent.
-    fn child_expr(&mut self, node: &SyntaxNode, nth: usize) -> ExprId {
+    pub(super) fn child_expr(&mut self, node: &SyntaxNode, nth: usize) -> ExprId {
         match node.children().filter(|c| is_expr(c.kind())).nth(nth) {
             Some(c) => self.expr(&c),
             None => self.alloc_expr(ExprKind::Missing, node.text_range()),
@@ -122,9 +122,10 @@ impl Lower<'_, '_> {
             BREAK_EXPR => return self.break_expr(range),
             NAME_REF => {
                 let receiver = std::mem::take(&mut self.alias_receiver);
+                let argument = std::mem::take(&mut self.alias_argument);
                 let res = self.name_ref(node);
                 if let Res::Local(local) = res {
-                    if let Some(id) = self.alias_use(local, range, receiver) {
+                    if let Some(id) = self.alias_use(local, range, receiver || argument) {
                         return id;
                     }
                     self.note_use_bound(local, receiver);
@@ -175,6 +176,8 @@ impl Lower<'_, '_> {
                 ExprKind::List { elems, rest }
             }
             CALL_EXPR => self.call(node),
+            // Markup (`.emelx`, experimental) is desugared into calls (`markup.rs`).
+            MARKUP_ELEMENT | MARKUP_FRAGMENT => return self.markup(node),
             FIELD_EXPR => self.field(node),
             PREFIX_EXPR => {
                 let op = match node.first_token().map(|t| t.kind()) {
@@ -470,7 +473,8 @@ impl Lower<'_, '_> {
     }
 
     /// A reference to `local`, if it is an effect alias: its own `use E`, recorded in
-    /// [`Program::alias_uses`]. Anywhere but the receiver of `x.op(...)` or `x.op` it is E4404;
+    /// [`Program::alias_uses`]. Anywhere but the receiver of `x.op(...)` or `x.op`, or an
+    /// argument of a call written as the bare name (experimental), it is E4404;
     /// it is still lowered to `use E`, so that type checking goes on.
     fn alias_use(&mut self, local: LocalId, range: TextRange, receiver: bool) -> Option<ExprId> {
         let (effect, args) = self.effect_aliases.get(&local)?.clone();
@@ -1002,17 +1006,72 @@ impl Lower<'_, '_> {
                 }
                 self.update(callee, args, base)
             }
-            None => ExprKind::Call { callee, args },
+            None => {
+                let args = self.with_defaults(callee, args, node.text_range());
+                ExprKind::Call { callee, args }
+            }
         }
     }
 
+    /// `args` of a call of `callee`, with a call of the hidden fn added as the argument of each
+    /// parameter that has a default value and is not passed (experimental,
+    /// [`crate::resolve::Resolver::param_defaults`]). Only a callee written as the name of the fn
+    /// (`f(...)`, `M.f(...)`, the call markup is desugared to) gets them.
+    pub(super) fn with_defaults(
+        &mut self,
+        callee: ExprId,
+        mut args: Vec<Arg>,
+        range: TextRange,
+    ) -> Vec<Arg> {
+        let ExprKind::Path(Res::Def(def)) = &self.r.expr(callee).kind else {
+            return args;
+        };
+        let Some(defaults) = self.r.param_defaults.get(def).cloned() else {
+            return args;
+        };
+        let positional = args.iter().filter(|a| a.label.is_none()).count();
+        for (index, name, hidden) in defaults {
+            let passed = index < positional
+                || args
+                    .iter()
+                    .any(|a| a.label.as_ref().is_some_and(|l| l.name == name));
+            if passed {
+                continue;
+            }
+            let path = self.alloc_expr(ExprKind::Path(Res::Def(hidden)), range);
+            let value = self.alloc_expr(
+                ExprKind::Call {
+                    callee: path,
+                    args: Vec::new(),
+                },
+                range,
+            );
+            args.push(Arg {
+                label: Some(Label {
+                    name,
+                    span: self.span(range),
+                }),
+                value,
+                punned: false,
+            });
+        }
+        args
+    }
+
     /// The value of the shorthand `name:` of a named argument, short for `name: name`.
-    pub(super) fn punned_value(&mut self, name: &SmolStr, range: TextRange) -> ExprId {
+    /// `argument` when it is the argument of a call (`f(events:)`): an effect alias is allowed
+    /// there (see [`Lower::alias_argument`]).
+    pub(super) fn punned_value(
+        &mut self,
+        name: &SmolStr,
+        range: TextRange,
+        argument: bool,
+    ) -> ExprId {
         let res = self.value(name, range, LOWER_NAME);
         let value = match res {
             Res::Local(local) => {
                 self.note_use_bound(local, false);
-                self.alias_use(local, range, false)
+                self.alias_use(local, range, argument)
             }
             _ => None,
         };
@@ -1042,8 +1101,13 @@ impl Lower<'_, '_> {
                 };
                 // `NotFound(id:)` is short for `id: id`.
                 let (value, punned) = match arg.children().find(|c| is_expr(c.kind())) {
-                    Some(e) => (self.expr(&e), false),
-                    None => (self.punned_value(&name, range), true),
+                    Some(e) => {
+                        self.alias_argument = e.kind() == NAME_REF;
+                        let value = self.expr(&e);
+                        self.alias_argument = false;
+                        (value, false)
+                    }
+                    None => (self.punned_value(&name, range, true), true),
                 };
                 args.push(Arg {
                     label: Some(label),
@@ -1051,7 +1115,9 @@ impl Lower<'_, '_> {
                     punned,
                 });
             } else if is_expr(arg.kind()) {
+                self.alias_argument = arg.kind() == NAME_REF;
                 let value = self.expr(&arg);
+                self.alias_argument = false;
                 args.push(Arg {
                     label: None,
                     value,
@@ -1714,6 +1780,8 @@ fn is_expr(kind: SyntaxKind) -> bool {
             | LOOP_EXPR
             | FOR_EXPR
             | BREAK_EXPR
+            | MARKUP_ELEMENT
+            | MARKUP_FRAGMENT
     )
 }
 

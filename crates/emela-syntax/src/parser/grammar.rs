@@ -2,6 +2,7 @@
 
 mod expressions;
 mod items;
+mod markup;
 mod patterns;
 mod types;
 
@@ -86,7 +87,9 @@ fn delimited(
     p.expect(close);
 }
 
-/// `"(" [ param { "," param } ] ")"`．`param = "self" | { annotation } lower_name [ ":" type ]`
+/// `"(" [ param { "," param } ] ")"`．`param = "self" | { annotation } lower_name [ ":" type
+/// [ "=" expr ] ]`. The default value (`= expr`, experimental) is allowed only on the parameters
+/// of a top-level fn; resolution reports it elsewhere.
 fn param_list(p: &mut Parser<'_>) {
     let m = p.start();
     delimited(p, L_PAREN, R_PAREN, |p| {
@@ -98,6 +101,9 @@ fn param_list(p: &mut Parser<'_>) {
         if p.eat(LOWER_NAME) {
             if p.eat(COLON) {
                 types::type_(p);
+                if p.eat(EQ) {
+                    expressions::expr(p);
+                }
             }
         } else if !p.eat(SELF_KW) {
             p.err_recover(
