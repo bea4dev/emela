@@ -726,3 +726,20 @@ fn markup_text_keeps_its_value() {
     let src = "fn f() {\n  <p>  a <b>x</b> c  </p>\n}\n";
     assert_eq!(emela_fmt::format_markup_with_width(src, 10).unwrap(), src);
 }
+
+/// `scoped with` (experimental) is laid out as a with without its body, and `use` alone in a set
+/// as any other element.
+#[test]
+fn scoped_with_is_formatted() {
+    let src = "fn f(g: fn(use Aa)->Nn[{use,M}]) {\n  scoped   with (a=Bb( 1 ),c = Dd())\n  scoped with (e = Ff(),)\n  a\n}\n";
+    let out = check("scoped_with", src, 100);
+    assert_eq!(
+        out,
+        "fn f(g: fn(use Aa) -> Nn[{ use, M }]) {\n  scoped with a = Bb(1), c = Dd()\n  scoped with e = Ff()\n  a\n}\n"
+    );
+    let out = check("scoped_with_narrow", src, 24);
+    assert!(
+        out.contains("  scoped with (\n    a = Bb(1),\n    c = Dd(),\n  )\n"),
+        "{out}"
+    );
+}

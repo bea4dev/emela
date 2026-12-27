@@ -187,6 +187,7 @@ fn walk(node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
             fn_externals(node, out);
         }
         ANNOTATION if is_named(node, "export") => export(node, out),
+        ANNOTATION if is_named(node, "opens") => opens(node, out),
         TYPE_DECL => {
             // A built-in type of the bundled sources (`Bytes`) has no fields either; name
             // resolution checks where `@intrinsic` may appear.
@@ -306,7 +307,9 @@ fn walk(node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
             unused_lambdas(node, out);
             unused_local_fn(node, out);
             ensure_without_rest(node, out);
+            scoped_without_rest(node, out);
         }
+        RECEIVED_CAPS => received_caps(node, out),
         LOCAL_FN => {
             local_fn_modifiers(node, out);
             // An attribute is already reported as one; what it would say on a top-level fn
@@ -549,6 +552,50 @@ fn ensure_without_rest(block: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     }
 }
 
+/// E1511: the body of a `scoped with` is what follows it, so it cannot be the last statement.
+fn scoped_without_rest(block: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    let Some(last) = block.children().last().filter(|n| n.kind() == SCOPED_WITH) else {
+        return;
+    };
+    out.push(Diagnostic {
+        range: last.text_range(),
+        code: DiagnosticCode::ScopedWithoutRest,
+        message: "this `scoped with` has nothing after it".to_owned(),
+        help: Some("write after it the statements that use what it opens".to_owned()),
+    });
+}
+
+/// E1512: `use` alone in an effect set stands for the capabilities that a function type receives,
+/// and is written in the result of that type.
+fn received_caps(node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    // Up to the function type that it belongs to, by way of its result.
+    let mut child = node.clone();
+    let receives = loop {
+        let Some(parent) = child.parent() else {
+            break false;
+        };
+        match parent.kind() {
+            FN_TYPE => {
+                let params = parent.children().find(|n| n.kind() == PARAM_TYPE_LIST);
+                break child.kind() != PARAM_TYPE_LIST
+                    && !matches!(child.kind(), USES_CLAUSE | FAILS_CLAUSE)
+                    && params.is_some_and(|p| p.descendants().any(|n| n.kind() == CAP_TYPE));
+            }
+            BLOCK_EXPR | FN_DECL | LOCAL_FN => break false,
+            _ => child = parent,
+        }
+    };
+    if !receives {
+        out.push(Diagnostic {
+            range: node.text_range(),
+            code: DiagnosticCode::MisplacedReceivedCaps,
+            message: "`use` alone can be written only in the result of a function type that receives a capability"
+                .to_owned(),
+            help: Some("write it as in `fn(use Cell) -> Node[{ use, M }]`".to_owned()),
+        });
+    }
+}
+
 /// E1111 for the parts of the left side of an ensure statement that are not patterns
 /// (`[grammar.expr]`). Not without the feature, where the statement is E1109 as a whole.
 fn ensure_pattern(ensure: &SyntaxNode, pattern: &SyntaxNode, out: &mut Vec<Diagnostic>) {
@@ -781,6 +828,32 @@ fn fn_externals(node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
                 ),
             );
         }
+    }
+}
+
+/// E1513: `@opens(ReactiveState)` (experimental) gives a top-level fn with a body and a parameter,
+/// which takes the body of the with, a name for with.
+fn opens(annotation: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    let decl = annotation.parent().and_then(crate::ast::FnDecl::cast);
+    let can_open = decl.as_ref().is_some_and(|f| {
+        f.syntax().parent().is_none_or(|p| p.kind() != ITEM_LIST)
+            && f.body().is_some()
+            && f.param_list().is_some_and(|l| l.params().next().is_some())
+    });
+    if !can_open {
+        error(
+            out,
+            annotation.text_range(),
+            DiagnosticCode::MalformedOpens,
+            "`@opens` is written on a top-level fn whose last parameter takes the body of the with",
+        );
+    } else if decl.is_some_and(|f| f.opens().is_none()) {
+        error(
+            out,
+            annotation.text_range(),
+            DiagnosticCode::MalformedOpens,
+            "expected `@opens(Name)`",
+        );
     }
 }
 

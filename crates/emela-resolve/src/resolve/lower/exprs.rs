@@ -274,30 +274,7 @@ impl Lower<'_, '_> {
                 }
                 ExprKind::Escape { expr, arms }
             }
-            WITH_EXPR => {
-                let items: Vec<(WithItem, Option<(SmolStr, TextRange)>)> =
-                    node.children().filter_map(|c| self.with_item(&c)).collect();
-                // A bound name (`src = Files.Open(path)`, `[effect.with]`) is in scope in the
-                // body only; the arguments of the items are evaluated outside the `with`.
-                self.push_scope();
-                let mut binder = Binder::default();
-                let handlers = items
-                    .into_iter()
-                    .map(|(mut item, bind)| {
-                        if let Some((name, range)) = bind {
-                            item.bind =
-                                Some(self.bind(&mut binder, name, LocalKind::Binding, range));
-                        }
-                        item
-                    })
-                    .collect();
-                self.bind_all(binder);
-                let region = self.enter_region();
-                let body = self.child_expr(node, 0);
-                self.region = region;
-                self.pop_scope();
-                ExprKind::With { handlers, body }
-            }
+            WITH_EXPR => return self.with(node, |cx| cx.child_expr(node, 0)),
             LOOP_EXPR => {
                 let lp = ast::LoopExpr::cast(node.clone()).expect("LOOP_EXPR");
                 return self.loop_expr(&lp);
@@ -335,8 +312,10 @@ impl Lower<'_, '_> {
         let children: Vec<SyntaxNode> = node
             .children()
             .filter(|c| {
-                matches!(c.kind(), BINDING | LOCAL_FN | EFFECT_ALIAS | ENSURE_STMT)
-                    || is_expr(c.kind())
+                matches!(
+                    c.kind(),
+                    BINDING | LOCAL_FN | EFFECT_ALIAS | ENSURE_STMT | SCOPED_WITH
+                ) || is_expr(c.kind())
             })
             .collect();
         let end = child_token(node, R_BRACE)
@@ -356,6 +335,12 @@ impl Lower<'_, '_> {
                 self.effect_alias(&alias);
             } else if let Some(f) = ast::LocalFn::cast(child.clone()) {
                 stmts.push(self.local_fn(&f));
+            } else if child.kind() == SCOPED_WITH {
+                // Without a rest, syntax validation has reported it (E1511).
+                let rest = &children[i + 1..];
+                let stmt = child.text_range();
+                tail = Some(self.with(child, |cx| cx.ensure_rest(rest, stmt, end)));
+                break;
             } else if let Some(ensure) = ast::EnsureStmt::cast(child.clone()) {
                 tail = Some(self.ensure(&ensure, &children[i + 1..], end));
                 break;
@@ -369,6 +354,94 @@ impl Lower<'_, '_> {
             }
         }
         Block { stmts, tail }
+    }
+
+    /// A with, or a `scoped with` (experimental), whose body is read by `body`.
+    ///
+    /// An item that names a fn by `@opens` (experimental) is a call: `with x = Name(args) { body }`
+    /// is `f(args, last: |x| { body })`. With such an item, the items are opened one in the other
+    /// in the order they are written, as if each had a with of its own.
+    fn with(&mut self, node: &SyntaxNode, body: impl FnOnce(&mut Self) -> ExprId) -> ExprId {
+        let range = node.text_range();
+        let items: Vec<(WithItem, Option<(SmolStr, TextRange)>)> =
+            node.children().filter_map(|c| self.with_item(&c)).collect();
+        let opener = |cx: &Self, item: &WithItem| match item.res {
+            Res::Def(def) => cx.r.program.openers.get(def).cloned(),
+            _ => None,
+        };
+        let calls = items.iter().any(|(item, _)| opener(self, item).is_some());
+        // A bound name (`src = Files.Open(path)`, `[effect.with]`) is in scope in the
+        // body only; the arguments of the items are evaluated outside the `with`.
+        self.push_scope();
+        let mut binder = Binder::default();
+        let handlers: Vec<WithItem> = items
+            .into_iter()
+            .map(|(mut item, bind)| {
+                let opens = opener(self, &item).is_some();
+                let kind = if opens {
+                    LocalKind::LambdaParam
+                } else {
+                    LocalKind::Binding
+                };
+                if let Some((name, range)) = bind {
+                    item.bind = Some(self.bind(&mut binder, name, kind, range));
+                } else if opens {
+                    // `|_| { body }`
+                    let span = item.span.range;
+                    item.bind = Some(self.alloc_local("_".into(), kind, span));
+                }
+                item
+            })
+            .collect();
+        self.bind_all(binder);
+        let region = self.enter_region();
+        let mut body = if calls {
+            self.in_function(body)
+        } else {
+            body(self)
+        };
+        self.region = region;
+        self.pop_scope();
+        if !calls {
+            return self.alloc_expr(ExprKind::With { handlers, body }, range);
+        }
+        // The span of each closure has those of the closures in it and is not one of them: which
+        // locals a closure captures goes by the spans.
+        let mut inside = self.r.expr(body).span.range;
+        for item in handlers.into_iter().rev() {
+            let within = inside;
+            inside = inside.cover(item.span.range);
+            let Some((def, last)) = opener(self, &item) else {
+                let kind = ExprKind::With {
+                    handlers: vec![item],
+                    body,
+                };
+                body = self.alloc_expr(kind, range);
+                continue;
+            };
+            let param = Param {
+                local: item.bind.expect("an opener has a parameter"),
+                ty: None,
+                borrowed: None,
+            };
+            let lambda = ExprKind::Lambda {
+                params: vec![param],
+                body,
+            };
+            let value = self.alloc_expr(lambda, within);
+            let mut args = item.args.map(|a| a.args).unwrap_or_default();
+            args.push(Arg {
+                label: Some(Label {
+                    name: last,
+                    span: item.span,
+                }),
+                value,
+                punned: false,
+            });
+            let callee = self.alloc_expr(ExprKind::Path(Res::Def(def)), item.span.range);
+            body = self.alloc_expr(ExprKind::Call { callee, args }, range);
+        }
+        body
     }
 
     /// An ensure statement and `rest`, the statements after it in its block, which ends at `end`

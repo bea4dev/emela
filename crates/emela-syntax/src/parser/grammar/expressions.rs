@@ -75,6 +75,10 @@ pub(crate) fn stmt(p: &mut Parser<'_>) {
         effect_alias(p);
         return;
     }
+    if p.at_contextual_kw("scoped") && p.nth(1) == WITH_KW {
+        scoped_with(p);
+        return;
+    }
     let Some(lhs) = expr(p) else { return };
     if !p.at(COLON) && !p.at(EQ) {
         return;
@@ -355,6 +359,21 @@ fn arm(p: &mut Parser<'_>) {
         expr(p);
     }
     m.complete(p, MATCH_ARM);
+}
+
+/// `scoped_with = "scoped" "with" ( with_items | "(" with_items ")" )` (experimental,
+/// calyx-reloaded). Its body is what follows it in the block, so it is a statement.
+fn scoped_with(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.bump();
+    p.bump_kind(WITH_KW);
+    if p.eat(L_PAREN) {
+        with_items(p, R_PAREN);
+        p.expect(R_PAREN);
+    } else {
+        with_items(p, NEWLINE);
+    }
+    m.complete(p, SCOPED_WITH);
 }
 
 /// `"with" ( with_items | "(" with_items ")" ) block`, `with_items = with_item { "," with_item }`,

@@ -470,6 +470,7 @@ impl Lower<'_, '_> {
                 }),
                 uses: Some(EffectSet {
                     items: Vec::new(),
+                    received: false,
                     span,
                 }),
                 is_suspend: false,

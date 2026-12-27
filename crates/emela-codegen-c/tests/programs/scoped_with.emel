@@ -1,0 +1,65 @@
+# `scoped with`, a function that `with` opens by the name of its `@opens`, and `use` alone in the
+# result of a function type (experimental, calyx-reloaded).
+import Std.State.{State}
+
+type Node[M](go: fn() -> () fails {} uses { M })
+
+fn show[M](n: Node[M]) -> () uses { M } { (n.go)() }
+
+## A part that keeps a value.
+@opens(Cell)
+fn cell[S, M, R](
+  initial: S,
+  body: fn(use State[S]) -> Node[{ use, M }] fails {} uses { R },
+) -> Node[{ M, R }] {
+  Node(go: || {
+    with st = State(initial) {
+      show(body(st))
+    }
+  })
+}
+
+@opens(Twice)
+fn twice[A, E, R](body: fn(Int) -> A fails E uses { R }) -> (A, A) fails E uses { R } {
+  (body(1), body(2))
+}
+
+fn say[R](text: fn() -> String fails {} uses { R }) -> Node[{ Io, R }] {
+  Node(go: || {
+    _ = dbg(text())
+  })
+}
+
+fn counter(start: Int) {
+  scoped with count = Cell(start), other = Cell("a")
+  count.update(|n| n + 1)
+  scoped with third = Cell(count.get() * 10)
+  say(|| "#{count.get()} #{other.get()} #{third.get()}")
+}
+
+error Bad(n: Int)
+
+fn run() -> (Int, Int) fails Bad {
+  with n = Twice() {
+    if n > 5 { fail Bad(n:) }
+    n * 100
+  }
+}
+
+## A closure in a with whose items are both opened by functions holds what it uses.
+fn both() {
+  with a = Cell(1), b = Cell(2) {
+    say(|| "#{a.get()} #{b.get()}")
+  }
+}
+
+fn main() {
+  show(both())
+  show(counter(4))
+  _ = dbg(run() escape { Bad(n:) -> (n, n) })
+  _ = with Twice(), s = State(3) {
+    s.update(|x| x + 1)
+    dbg(s.get())
+  }
+  ()
+}

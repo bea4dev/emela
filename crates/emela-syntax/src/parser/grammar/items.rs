@@ -146,12 +146,13 @@ fn decl(p: &mut Parser<'_>, m: Marker) {
 /// `annot_arg = lower_name | literal | lower_name ":" literal | qualified`
 ///
 /// `qualified = type_name { "." type_name } "." lower_name`. Validation checks that only `@entry`
-/// takes one.
+/// takes one. `@opens` (experimental) takes a type name.
 ///
 /// Returns `true` if there is a name. Without one, the caller should not add more diagnostics.
 pub(crate) fn annotation(p: &mut Parser<'_>) -> bool {
     let m = p.start();
     p.bump_kind(AT);
+    let opens = p.at_contextual_kw("opens");
     let named = p.expect(LOWER_NAME);
     if p.at(L_PAREN) {
         let args = p.start();
@@ -162,6 +163,8 @@ pub(crate) fn annotation(p: &mut Parser<'_>) -> bool {
                 if p.eat(COLON) {
                     annot_literal(p);
                 }
+            } else if opens && p.at(TYPE_NAME) {
+                p.bump();
             } else if p.at(TYPE_NAME) {
                 annot_path(p);
             } else {

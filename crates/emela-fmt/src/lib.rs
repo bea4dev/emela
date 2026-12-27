@@ -330,7 +330,7 @@ fn single_node_tokens(node: &SyntaxNode, out: &mut Vec<(SyntaxKind, String)>) {
             }
         }
         SyntaxKind::LAMBDA_EXPR => lambda_tokens(node, out),
-        SyntaxKind::WITH_EXPR => with_tokens(node, out),
+        SyntaxKind::WITH_EXPR | SyntaxKind::SCOPED_WITH => with_tokens(node, out),
         SyntaxKind::FN_DECL => fn_tokens(node, out),
         SyntaxKind::MARKUP_TEXT_RUN => markup_text_tokens(node, out),
         _ => meaningful_tokens(node, out),
@@ -396,7 +396,7 @@ fn with_tokens(node: &SyntaxNode, out: &mut Vec<(SyntaxKind, String)>) {
         match child {
             rowan::NodeOrToken::Token(t) if matches!(t.kind(), L_PAREN | R_PAREN) => {}
             rowan::NodeOrToken::Token(t)
-                if t.kind() == COMMA && matches!(next, Some(R_PAREN | BLOCK_EXPR)) => {}
+                if t.kind() == COMMA && matches!(next, None | Some(R_PAREN | BLOCK_EXPR)) => {}
             rowan::NodeOrToken::Token(t) => out.extend(uses_clause_tokens(t)),
             rowan::NodeOrToken::Node(n) => single_node_tokens(n, out),
         }

@@ -68,6 +68,7 @@ impl Lower<'_, '_> {
             }),
             EFFECT_SET => TypeKind::EffectSet(EffectSet {
                 items: self.effect_set_items(node),
+                received: node.children().any(|n| n.kind() == RECEIVED_CAPS),
                 span: self.span(range),
             }),
             TUPLE_TYPE => TypeKind::Tuple(node.children().map(|t| self.lower_type(&t)).collect()),
@@ -180,6 +181,7 @@ impl Lower<'_, '_> {
         };
         EffectSet {
             items,
+            received: false,
             span: self.span(clause.text_range()),
         }
     }
@@ -309,7 +311,11 @@ impl Lower<'_, '_> {
             }
             Expected::WithItem => matches!(
                 kind,
-                DefKind::Handler | DefKind::Layer | DefKind::Effect | DefKind::Member
+                DefKind::Handler
+                    | DefKind::Layer
+                    | DefKind::Effect
+                    | DefKind::Member
+                    | DefKind::Opener
             ),
             Expected::Label => kind == DefKind::Effect,
             // A handler member opens a handler to plug into the label (`[effect.label]`).

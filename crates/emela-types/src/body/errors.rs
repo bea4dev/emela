@@ -752,10 +752,12 @@ impl BodyInfer<'_> {
             let declared = self.is_declared_local_set(c);
             match sup.vars().next().filter(|_| !declared) {
                 Some(v) => {
+                    // What the other set has besides its set variable need not go into the
+                    // variable: its effects, capabilities and set type parameters.
                     let minus: Vec<RowElem> = sup
                         .elems()
                         .iter()
-                        .filter(|e| e.effect_tag().is_some())
+                        .filter(|e| e.effect_tag().is_some() || matches!(e, RowElem::Bound(_)))
                         .cloned()
                         .collect();
                     for e in sub.elems() {

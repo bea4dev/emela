@@ -17,6 +17,9 @@
 //! - From its body: a call of G with set argument S that shadows E, where the instantiated S
 //!   contains the function's own set type parameter T, shadows the instantiated E over T.
 //!
+//! A capability that is received as a value (`fn(use State[S]) -> ...`) provides nothing by name,
+//! and one that is used as a value reads what it was made from.
+//!
 //! This repeats until nothing changes. Then a call of G whose instantiated S contains E itself
 //! (by name, with the same type arguments) is reported.
 
@@ -75,7 +78,7 @@ pub(crate) fn check(program: &Program, types: &ProgramTypes) -> Vec<Diagnostic> 
                 let Some((row, effect)) = instantiate(types, callee_expr, s, &effect) else {
                     continue;
                 };
-                if !row.effect_tags().any(|t| *t == effect) || !seen.insert(callee_expr) {
+                if !row.tags().any(|t| *t == effect) || !seen.insert(callee_expr) {
                     continue;
                 }
                 diags.push(Diagnostic {
@@ -114,7 +117,7 @@ fn from_signature(types: &ProgramTypes, def: DefId) -> Vec<(u32, Tag)> {
     let mut out = Vec::new();
     for param in &f.params {
         let Ty::Fn(p) = param else { continue };
-        for tag in p.uses.effect_tags() {
+        for tag in p.uses.tags() {
             if f.uses.effect_tags().any(|o| o.def == tag.def) {
                 continue;
             }

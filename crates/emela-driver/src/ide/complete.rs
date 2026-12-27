@@ -129,7 +129,7 @@ pub(crate) fn complete(
         {
             Some("use" | "uses") => cx.in_scope(offset, |kind| kind == DefKind::Effect),
             Some("with") => cx.in_scope(offset, |kind| {
-                matches!(kind, DefKind::Handler | DefKind::Layer)
+                matches!(kind, DefKind::Handler | DefKind::Layer | DefKind::Opener)
             }),
             _ => match Tokens::new(&before[..start]).slot() {
                 Some(Slot::Effect) => cx.in_scope(offset, |kind| kind == DefKind::Effect),
@@ -497,6 +497,10 @@ impl Context<'_> {
                 defs.extend(e.variants.iter().copied());
             }
         }
+        // The names that `@opens` gives (experimental) are not items.
+        let openers = hir.openers.iter().map(|(def, _)| def);
+        let module = emela_resolve::hir::DefModule::Source(module);
+        defs.extend(openers.filter(|&def| hir.defs[def].module == module));
         defs.into_iter()
             .filter(|&def| hir.defs[def].is_pub)
             .filter_map(|def| self.def_item(def))
@@ -810,6 +814,7 @@ impl Context<'_> {
             DefKind::Effect => CompletionKind::Effect,
             DefKind::Handler | DefKind::Member => CompletionKind::Handler,
             DefKind::Layer => CompletionKind::Layer,
+            DefKind::Opener => CompletionKind::Handler,
             DefKind::Trait => CompletionKind::Trait,
             DefKind::Op | DefKind::TraitFn => CompletionKind::Method,
             DefKind::Impl | DefKind::ImplFn | DefKind::TypeParam => return None,

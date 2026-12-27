@@ -444,3 +444,77 @@ fn main() {
     )]);
     assert!(codes.iter().any(|c| c == "E4404"), "{codes:?}");
 }
+
+/// `scoped with` needs statements after it (E1511), and `use` alone in a set stands in the result
+/// of a function type that receives a capability (E1512). `@opens` names a top-level fn that takes
+/// the body of the with (E1513), and what `with` opens so is not a handler elsewhere.
+#[test]
+fn scoped_with_and_opens_are_checked() {
+    let src = "\
+import Std.State.{State}
+
+type Node[M](go: fn() -> () fails {} uses { M })
+
+@opens(Cell)
+fn cell[M](body: fn(use State[Int]) -> Node[{ use, M }]) -> () uses { M } {
+  ()
+}
+
+@opens(Nothing)
+fn nothing() -> Int { 1 }
+
+@opens
+fn unnamed(body: fn(Int) -> Int) -> Int { body(1) }
+
+fn late() {
+  scoped with s = State(1)
+}
+
+fn misplaced(n: Node[{ use }], f: fn(Int) -> Node[{ use }]) -> () { () }
+
+layer All { Cell() }
+
+fn main() { () }
+";
+    let codes = check_codes(&[("app/src/main.emel", src)]);
+    assert_eq!(codes, ["E1513", "E1513", "E1511", "E1512", "E1512"]);
+    // The syntax errors above hide those of name resolution.
+    let src = "\
+@opens(Cell)
+fn cell(body: fn(Int) -> Int) -> Int { body(1) }
+
+layer All { Cell() }
+
+fn main() { () }
+";
+    assert_eq!(check_codes(&[("app/src/main.emel", src)]), ["E2106"]);
+}
+
+/// A capability that a function type gives may be in the result only where the type says so.
+#[test]
+fn a_received_capability_leaves_only_as_written() {
+    let program = |result: &str| {
+        format!(
+            "\
+import Std.State.{{State}}
+
+type Node[M](go: fn() -> () fails {{}} uses {{ M }})
+
+@opens(Cell)
+fn cell[M](body: fn(use State[Int]) -> Node[{result}] fails {{}} uses {{}}) -> Node[{{ M }}] {{
+  Node(go: || {{
+    with st = State(1) {{ (body(st).go)() }}
+  }})
+}}
+
+fn main() {{
+  scoped with n = Cell()
+  Node(go: || n.set(2))
+}}
+"
+        )
+    };
+    let codes = |result: &str| check_codes(&[("app/src/main.emel", &program(result))]);
+    assert_eq!(codes("{ use, M }"), ["W3001"]);
+    assert!(codes("{ M }").contains(&"E4405".to_owned()));
+}

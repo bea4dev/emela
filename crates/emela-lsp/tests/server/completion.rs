@@ -916,3 +916,30 @@ fn main() {}
     assert_eq!(labels(&items), ["on_click"]);
     client.shutdown();
 }
+
+/// The name that `@opens` (experimental) gives a fn is offered in an import, and what a `scoped
+/// with` opens by it is completed after it.
+#[test]
+fn completion_of_opened_names() {
+    let cell = "\
+import Std.State.{State}
+
+@opens(Cell)
+pub fn cell[A, E, R](body: fn(use State[Int]) -> A fails E uses { R }) -> A fails E uses { R } {
+  with s = State(1) { body(s) }
+}
+";
+    let main = "import Cells.{Cell}\n\nfn main() {\n  scoped with n = Cell()\n  n.\n}\n";
+    let files = [
+        ("/app/Pome.toml", ""),
+        ("/app/src/cells.emel", cell),
+        (MAIN, main),
+    ];
+    let mut client = Client::initialize(&files, Some("/app"), Typecheck::default);
+    client.open(MAIN, 1, main);
+    let items = client.complete(MAIN, 0, 15).unwrap();
+    assert!(labels(&items).contains(&"Cell"), "{items:?}");
+    let items = client.complete(MAIN, 4, 4).unwrap();
+    assert_eq!(labels(&items), ["get", "set", "update"]);
+    client.shutdown();
+}

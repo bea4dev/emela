@@ -2,6 +2,7 @@
 import AntiWebUI.{column, label}
 
 fn page(count: Int, limit: Int) -> Node {
+  scoped with cell = Cell(1)
   small = count <limit
   column_of(
     <column class="wide #{count}" gap={8}>

@@ -131,6 +131,13 @@ pub enum DiagnosticCode {
     /// An ensure statement as the last statement of its block, which has no rest (Experimental
     /// `ensure`, `[fn.ensure]`).
     EnsureWithoutRest,
+    /// `scoped with` as the last statement of its block, which has no body (experimental).
+    ScopedWithoutRest,
+    /// `use` alone in an effect set that is not in the result of a function type that receives a
+    /// capability (experimental).
+    MisplacedReceivedCaps,
+    /// Malformed arguments of `@opens`, or a fn that cannot have it (experimental).
+    MalformedOpens,
     /// The guard of a match or escape arm written after `if` instead of `where`
     /// (`[grammar.expr]`). A warning until 0.30; from 0.30 the same form is the error E1406.
     GuardAfterIf,
@@ -146,6 +153,9 @@ impl DiagnosticCode {
             Self::MarkupText => "E1501",
             Self::MarkupUnclosed => "E1502",
             Self::MarkupName => "E1503",
+            Self::ScopedWithoutRest => "E1511",
+            Self::MisplacedReceivedCaps => "E1512",
+            Self::MalformedOpens => "E1513",
             Self::UnterminatedString => "E1001",
             Self::UnterminatedInterpolation => "E1002",
             Self::InvalidName => "E1003",

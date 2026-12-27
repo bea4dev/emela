@@ -311,6 +311,9 @@ pub enum SyntaxKind {
     FN_TYPE,
     /// The type of a capability. `use Db` `use State[Int]`
     CAP_TYPE,
+    /// `use` alone as an element of an EFFECT_SET (experimental, calyx-reloaded): the capabilities
+    /// that the function type around it receives. `fn(use Cell) -> Node[{ use, M }]`
+    RECEIVED_CAPS,
     /// The parameters of a function type. `(A, B)`
     PARAM_TYPE_LIST,
     /// `-> T`
@@ -440,6 +443,11 @@ pub enum SyntaxKind {
     MATCH_GUARD,
     /// `with ConsoleLogger, FixedClock { ... }`
     WITH_EXPR,
+    /// `scoped with count = ReactiveState(0)` (experimental, calyx-reloaded): a with whose body is
+    /// the statements after it in its block.
+    ///
+    /// Children: `scoped` (a LOWER_NAME), `with`, and the items as in a WITH_EXPR.
+    SCOPED_WITH,
     /// An item of `with` that plugs a provider into a label. `AuditLog by HandlerA`
     WITH_BY,
     /// A handler with the arguments of its init, as an item of `with` or `layer` or the right

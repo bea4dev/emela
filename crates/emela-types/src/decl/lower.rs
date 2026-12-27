@@ -764,6 +764,7 @@ impl TyTable {
                     })
                     .collect();
                 scope.quant = outer;
+                let ret_ty = fill_received(&ret_ty, &quantified);
                 let mut uses = uses;
                 for q in quantified {
                     uses.insert(q);
@@ -1240,6 +1241,9 @@ impl TyTable {
             }
         };
         let mut row = Row::empty();
+        if matches!(&type_ref.kind, TypeKind::EffectSet(set) if set.received) {
+            row.insert(received_elem());
+        }
         for (res, args, span) in items {
             row.extend(&self.set_elem(
                 program,
@@ -1868,6 +1872,7 @@ fn decl_sets(program: &Program) -> DeclSets {
         };
         let params: Vec<DefId> = h.type_params.iter().map(|tp| tp.def).collect();
         let effects = EffectSet {
+            received: false,
             items: h.effects.clone(),
             span,
         };
@@ -2079,6 +2084,44 @@ pub(crate) fn quant_elem(i: u32, effects: &[Tag]) -> RowElem {
         name: SmolStr::new("any"),
         tag: effects[0].clone(),
     })
+}
+
+/// `use` alone in the result of a function type (experimental), until the sets that the function
+/// type quantifies are known ([`fill_received`]).
+fn received_elem() -> RowElem {
+    RowElem::Cap(crate::ty::CapElem {
+        id: crate::ty::CapId::Quant(u32::MAX),
+        name: SmolStr::new("use"),
+        tag: Tag {
+            def: DefId::from_raw(la_arena::RawIdx::from(0)),
+            args: Vec::new(),
+        },
+    })
+}
+
+/// `ty`, the result of a function type, with `quantified`, the sets that the function type
+/// quantifies, where `use` alone is written.
+fn fill_received(ty: &Ty, quantified: &[RowElem]) -> Ty {
+    match ty {
+        Ty::Fn(_) => ty.clone(),
+        Ty::Set(kind, row) => {
+            let received = received_elem();
+            // They are shown as they are written.
+            let named = |e: &RowElem| match e {
+                RowElem::Cap(c) => RowElem::Cap(crate::ty::CapElem {
+                    name: SmolStr::new("use"),
+                    ..c.clone()
+                }),
+                e => e.clone(),
+            };
+            let elems = row.elems().iter().flat_map(|e| match e == &received {
+                true => quantified.iter().map(named).collect(),
+                false => vec![e.clone()],
+            });
+            Ty::Set(*kind, Row::from_elems(elems.collect::<Vec<_>>()))
+        }
+        ty => ty.map_children(|c| fill_received(c, quantified)),
+    }
 }
 
 /// The quantified sets in `ty`, outside the function types inside it, which bind their own.

@@ -410,6 +410,7 @@ impl Printer {
                 self.seq(node, |_, cur| cur != TYPE_ARG_LIST)
             }
             WITH_BY => self.seq(node, |_, cur| cur != TYPE_ARG_LIST),
+            RECEIVED_CAPS => self.seq(node, |_, _| true),
             // `Map[K: Eq, V: Eq]` in `impl Map[K: Eq, V: Eq]: Eq`.
             IMPL_TYPE => self.seq(node, |_, cur| cur != TYPE_PARAM_LIST),
             MATCH_GUARD => self.guard(node),
@@ -442,7 +443,7 @@ impl Printer {
             IF_EXPR => self.if_chain(node).group(),
             MATCH_EXPR | ESCAPE_EXPR => self.arms_expr(node),
             MATCH_ARM_LIST => self.arm_list(node),
-            WITH_EXPR => self.with_expr(node),
+            WITH_EXPR | SCOPED_WITH => self.with_expr(node),
             LAMBDA_EXPR => self.lambda(node),
             MARKUP_ELEMENT | MARKUP_FRAGMENT => self.markup(node),
             MARKUP_HOLE => self.markup_hole(node),

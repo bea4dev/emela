@@ -58,6 +58,8 @@ pub enum DefKind {
     /// A handler member of an effect (`handler Open(path: String): ReadFile`, `[effect.decl]`).
     Member,
     Handler,
+    /// The name that `@opens` gives a fn for with (experimental): [`Program::openers`].
+    Opener,
     Layer,
     Trait,
     /// A trait function.
@@ -85,6 +87,7 @@ impl DefKind {
             DefKind::Op => "effect operation",
             DefKind::Member => "handler member",
             DefKind::Handler => "handler",
+            DefKind::Opener => "function opened by with",
             DefKind::Layer => "layer",
             DefKind::Trait => "trait",
             DefKind::TraitFn => "trait function",
@@ -227,6 +230,9 @@ pub struct ErrorSet {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectSet {
     pub items: Vec<EffectRef>,
+    /// `use` alone (experimental): the capabilities that the function type in whose result this
+    /// is written receives.
+    pub received: bool,
     pub span: Span,
 }
 
@@ -986,6 +992,9 @@ pub struct Program {
     /// index of each such parameter and the value as written. For the IDE and `emela doc`; calls
     /// get the values through hidden fns (`name$param`).
     pub param_defaults: ArenaMap<DefId, Vec<(usize, SmolStr)>>,
+    /// For a [`DefKind::Opener`] (experimental): the fn that `with x = Name(args) { body }` calls,
+    /// and its last parameter, which takes `|x| { body }`.
+    pub openers: ArenaMap<DefId, (DefId, SmolStr)>,
     /// The External of each source module (`[effect.external]`): an effect without operations
     /// that the compiler declares for every module. Its definition has the module as
     /// [`DefData::module`], no span and the name `External`; it is not in [`ModuleItems::items`]

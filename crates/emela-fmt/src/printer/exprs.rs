@@ -440,6 +440,7 @@ impl Printer {
     /// parentheses are then kept, because the comment ends its line and a line break between
     /// the parts of a with outside parentheses ends the statement (`[lex.continuation]`).
     pub(super) fn with_expr(&mut self, node: &SyntaxNode) -> Doc {
+        let mut scoped = None;
         let mut keyword = None;
         let mut open = None;
         let mut close = None;
@@ -457,6 +458,8 @@ impl Printer {
                             last.1 = Some(t);
                         }
                     }
+                    // `scoped` of a `scoped with`, which has no body.
+                    LOWER_NAME => scoped = Some(t),
                     _ => keyword = Some(t),
                 },
                 rowan::NodeOrToken::Node(n) if n.kind() == BLOCK_EXPR => body = Some(n),
@@ -465,7 +468,11 @@ impl Printer {
         }
         let parenthesized = items.len() > 1 || open.as_ref().is_some_and(comment_between_items);
 
-        let mut out = keyword.map_or_else(RcDoc::nil, |t| self.tok(&t));
+        let mut out = match scoped {
+            Some(t) => self.tok(&t).append(self.space()),
+            None => RcDoc::nil(),
+        };
+        out = out.append(keyword.map_or_else(RcDoc::nil, |t| self.tok(&t)));
         out = out.append(self.space());
         let header = if parenthesized {
             self.with_items_in_parens(open, items, close)

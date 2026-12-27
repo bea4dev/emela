@@ -12,6 +12,31 @@
 - main に未マージの修正 emela-lang/emela#1331 を取り込んだ．券のように使える範囲が決まった型を操作の引数に取る総称の effect で，build が止まるのを直す
 - LSP でタグの属性の hover，定義へ移動，補完と，タグの中の文字の `#{}` の補完ができる（未マージの emela-lang/emela#1154 を取り込んだ）．Vim と Neovim の設定（`editors/nvim`）は `.emelx` のタグに色を付ける
 
+### 足した構文
+
+どれも実験で，仕様（`spec/`）には入っていない．診断の番号（E1511〜E1513）は仮．
+
+```emel
+fn cart() {
+  scoped with count = ReactiveState(1), gift = ReactiveState(False)
+  scoped with total = ReactiveMemo(|| count.get() * 500)
+  <label>#{total.get()} 円</label>
+}
+```
+
+- `scoped with 項目`：文．同じブロックの，それより後ろの文が with の本体になる．最後の文には書けない（E1511）
+- `@opens(名前)`：top-level の fn に，`with` で開くための名前を付ける．`with x = 名前(引数) { 本体 }` は `f(引数, 最後の仮引数: |x| { 本体 })` に脱糖する
+  - 名前は型の名前の仲間で，`import M.{名前}` で取り込む．`pub` は fn のものに従う
+  - `x =` を書かなければ `|_|` になる
+  - この形の項目がある with は，項目を書いた順に 1 つずつ入れ子にする．引数から，同じ with の前の項目の名前は見えない
+  - handler と違い，本体を何度呼ぶか，どの結果の型にするかを fn が決められる．handler では書けない 2 つ（init の中の with で作った状態を持つ，E4405．effect の集合を型引数に取る，E4009）が要らなくなる
+- 関数型の結果の集合に，単独の `use`：`fn(use State[S]) -> Node[{ use, M }]`．その関数型が受け取った capability が結果に残ることを表す．書かなければ，今までどおり結果に残せない（E4405）．関数型の結果の外に書くと E1512
+
+合わせて直したもの
+
+- W4410 が，名前でなく値で使う capability にも出ていた
+- 集合の推論で，相手の集合に書いてある集合の型引数（`{ M, 変数 }` の `M`）まで変数に入れていた．そのため，`Immediate` の検査で誤りになることがあった
+
 以下は `experiment-emelx` のときの文書．
 
 Emela のソースに markup（XML 風の木）を書けるようにし，その上で UI を作れるかを確かめた実験．このブランチ `experiment-emelx` は emela のハードフォークで，main には戻さない．言語とコンパイラにも手を入れているので，試すときはこのブランチでコンパイラをビルドする．

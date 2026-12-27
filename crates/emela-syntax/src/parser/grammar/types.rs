@@ -280,6 +280,12 @@ fn set_element(p: &mut Parser<'_>) {
         UPPER_NAME => {
             type_var(p);
         }
+        // Validation reports where it cannot be written.
+        USE_KW if matches!(p.nth(1), COMMA | R_BRACE | NEWLINE) => {
+            let m = p.start();
+            p.bump();
+            m.complete(p, RECEIVED_CAPS);
+        }
         _ => p.err_recover(DiagnosticCode::ExpectedNode, "expected type", RECOVERY),
     }
 }

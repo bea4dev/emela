@@ -77,6 +77,15 @@ ast_node!(
 );
 
 impl FnDecl {
+    /// The name that `@opens(Name)` gives the fn for with (experimental).
+    pub fn opens(&self) -> Option<SyntaxToken> {
+        let annotation = (self.0.children().filter(|c| c.kind() == ANNOTATION))
+            .find(|a| token(a, LOWER_NAME).is_some_and(|t| t.text() == "opens"))?;
+        let list = annotation.children().find(|c| c.kind() == ANNOT_ARG_LIST)?;
+        let mut args = list.children().filter(|c| c.kind() == ANNOT_ARG);
+        let name = token(&args.next()?, TYPE_NAME)?;
+        args.next().is_none().then_some(name)
+    }
     /// Whether `pure` is written (`[ext.decl]`).
     pub fn is_pure(&self) -> bool {
         self.0.children().any(|n| n.kind() == PURE_MARK)
@@ -257,6 +266,8 @@ pub enum Stmt {
     EffectAlias(EffectAlias),
     LocalFn(LocalFn),
     Ensure(EnsureStmt),
+    /// `scoped with x = H()` (experimental).
+    ScopedWith(SyntaxNode),
     Expr(Expr),
 }
 
@@ -267,6 +278,7 @@ impl Stmt {
             EFFECT_ALIAS => return Some(Stmt::EffectAlias(EffectAlias(node))),
             LOCAL_FN => return Some(Stmt::LocalFn(LocalFn(node))),
             ENSURE_STMT => return Some(Stmt::Ensure(EnsureStmt(node))),
+            SCOPED_WITH => return Some(Stmt::ScopedWith(node)),
             _ => {}
         }
         Expr::cast(node).map(Stmt::Expr)

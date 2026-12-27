@@ -146,7 +146,10 @@ impl BodyInfer<'_> {
             .collect();
         let mut uses = f.uses.clone();
         uses.extend(&quantified);
-        Ty::func_sets(params, f.ret.clone(), f.fails.clone(), uses)
+        // The result has them only where the function type it is checked against says so (`use`
+        // alone, experimental): what the body itself adds is a leak (E4405).
+        let ret = requantify_ty(&f.ret, binder, &mut Row::empty());
+        Ty::func_sets(params, ret, f.fails.clone(), uses)
     }
 }
 

@@ -84,6 +84,8 @@ syntax keyword emelaReserved as var return while let mut in do try catch throw a
 syntax match emelaContextual "\<\%(fails\|uses\)\ze\s\+[A-Z{]"
 "   type/enum ... derive Eq, Show
 syntax match emelaContextual "\<derive\ze\s\+\u"
+"   scoped with x = H()  (experimental)
+syntax match emelaContextual "\<scoped\ze\s\+with\>"
 "   init { ... } and release { ... } in a handler
 syntax match emelaContextual "\<\%(init\|release\)\ze\s*{"
 
@@ -96,7 +98,7 @@ syntax match emelaUnit "\w\@<!()"
 " Annotations (spec 3.5)
 
 syntax match emelaAnnotationOther "@\h\w*"
-syntax match emelaAnnotation "@\%(external\|test\|intrinsic\|deprecated\)\>"
+syntax match emelaAnnotation "@\%(external\|test\|intrinsic\|deprecated\|opens\)\>"
 
 " ---------------------------------------------------------------------------
 " Operators (spec 6.6, 17.5). Longer forms first: the first alternative that matches is taken.

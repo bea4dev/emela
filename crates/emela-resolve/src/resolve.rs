@@ -678,6 +678,22 @@ impl<'a> Resolver<'a> {
             if let ast::Item::Handler(it) = &item {
                 self.collect_inner_handlers(module, def, it);
             }
+            if let ast::Item::Fn(it) = &item
+                && let Some(token) = it.opens()
+                && let Some(body) = it.param_list().and_then(|l| l.params().last()?.name())
+            {
+                let (oname, orange) = token_name(&token);
+                let opener = self.alloc_def(module, oname.clone(), orange, DefKind::Opener, None);
+                self.program.defs[opener].is_pub = is_pub;
+                let body = token_name(&body).0;
+                self.program.openers.insert(opener, (def, body));
+                let entry = Entry {
+                    target: opener,
+                    range: Some(orange),
+                    imported: false,
+                };
+                self.insert(module, Ns::Type, oname, entry);
+            }
             if let ast::Item::Fn(it) = &item {
                 let mut written = Vec::new();
                 for (index, param) in it.param_list().iter().flat_map(|l| l.params()).enumerate() {
