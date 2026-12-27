@@ -733,6 +733,16 @@ impl BodyInfer<'_> {
         // Start from the set variables, not from the previous round's solution.
         let subsets = self.ctx.start_round();
 
+        // The set variables that must stay Immediate. In `Node[{ M, R }]` with `R: Immediate`, what
+        // the other set has more goes to `M`.
+        let rows = (self.immediates.iter().map(|ob| &ob.row))
+            .chain(self.pures.iter().map(|ob| &ob.row))
+            .cloned()
+            .collect::<Vec<_>>();
+        let restrained: FxHashSet<RowVar> = (rows.iter())
+            .flat_map(|row| self.ctx.resolve_row(row).vars().collect::<Vec<_>>())
+            .collect();
+
         // Lower bounds of set variables.
         let mut lowers: FxHashMap<RowVar, Vec<Lower>> = FxHashMap::default();
         for diff in row_diffs.iter().cloned() {
@@ -750,7 +760,10 @@ impl BodyInfer<'_> {
             let sub = self.ctx.resolve_row(&c.sub);
             let sup = self.ctx.resolve_row(&c.sup);
             let declared = self.is_declared_local_set(c);
-            match sup.vars().next().filter(|_| !declared) {
+            let var = (sup.vars().find(|v| !restrained.contains(v)))
+                .or_else(|| sup.vars().next())
+                .filter(|_| !declared);
+            match var {
                 Some(v) => {
                     // What the other set has besides its set variable need not go into the
                     // variable: its effects, capabilities and set type parameters.

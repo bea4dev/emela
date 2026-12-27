@@ -1,0 +1,7 @@
+exit: 0
+--- stdout
+--- stderr
+"part 7"
+"none"
+"sum 28"
+42

@@ -511,3 +511,50 @@ fn main() {{
     assert_eq!(codes("{ use, M }"), ["W3001"]);
     assert!(codes("{ M }").contains(&"E4405".to_owned()));
 }
+
+/// A closure or a local fn with a name that takes a type bound to a capability cannot keep it, nor
+/// give it back.
+#[test]
+fn a_named_closure_does_not_keep_what_it_takes() {
+    let codes = |body: &str| {
+        let src = format!(
+            "\
+import Std.State.{{State}}
+
+effect Desk {{
+  fn stamp() -> Ticket
+}}
+
+type Ticket(n: Int) uses Desk
+
+handler Counter: Desk {{
+  fn stamp() {{ Ticket(n: 7) }}
+}}
+
+fn pressed[A, Q](f: fn(Ticket) -> A fails {{}} uses {{ Q }}) -> A uses {{ Q }} {{
+  with desk = Counter {{ f(desk.stamp()) }}
+}}
+
+fn main() {{
+  with sum = State(0), kept = State(None) {{
+{body}
+  }}
+}}
+"
+        );
+        check_codes(&[("app/src/main.emel", &src)])
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(
+        codes("    add = |t: Ticket| sum.set(t.n)\n    kept.set(Some(1))\n    pressed(add)"),
+        none
+    );
+    for leaks in [
+        "    add = |t: Ticket| kept.set(Some(t))\n    pressed(add)",
+        "    fn add(t: Ticket) { kept.set(Some(t)) }\n    pressed(add)",
+        "    same = |t: Ticket| t\n    sum.set(1)\n    _ = pressed(same)\n    kept.set(Some(1))",
+        "    fn same(t: Ticket) { t }\n    _ = pressed(same)\n    kept.set(Some(1))",
+    ] {
+        assert!(codes(leaks).contains(&"E4405".to_owned()), "{leaks}");
+    }
+}

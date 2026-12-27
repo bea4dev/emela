@@ -439,12 +439,22 @@ impl Lower<'_, '_> {
     }
 
     /// The hidden fn that gives the default value of the parameter `index` of `f`
-    /// ([`Resolver::param_defaults`], experimental): `fn f$p[<the type parameters of f>]() -> T
+    /// ([`Resolver::param_defaults`], experimental): `fn f$p[<the type parameters in it>]() -> T
     /// fails {} uses {} { <the default value> }`. The value sees the type parameters of `f` and
     /// the names of the module, not the other parameters.
     fn default_fn_item(&mut self, def: DefId, f: &ast::FnDecl, index: usize) -> FnItem {
-        let type_params = self.type_params(def, f.type_params());
+        let mut type_params = self.type_params(def, f.type_params());
         let param = f.param_list().and_then(|l| l.params().nth(index));
+        // A type parameter of `f` that this one does not name is nothing to the hidden fn.
+        let named: Vec<String> = (param.iter())
+            .flat_map(|p| p.syntax().descendants_with_tokens())
+            .filter_map(|e| e.into_token())
+            .map(|t| t.text().to_string())
+            .collect();
+        type_params.retain(|p| {
+            let name = &self.r.program.defs[p.def].name;
+            named.iter().any(|n| n == name.as_str())
+        });
         let range = param
             .as_ref()
             .map_or(f.syntax().text_range(), |p| p.syntax().text_range());

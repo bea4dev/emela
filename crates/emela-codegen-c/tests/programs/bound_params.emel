@@ -1,0 +1,92 @@
+# A closure or a local fn with a name takes a type bound to a capability from anyone, as its written
+# parameter type says, and a part with an `Immediate` set goes next to one that waits (experimental,
+# calyx-reloaded).
+import Std.State.{State}
+
+effect Desk {
+  fn stamp() -> Ticket
+}
+
+type Ticket(n: Int) uses Desk
+
+handler Counter: Desk {
+  fn stamp() { Ticket(n: 7) }
+}
+
+effect Waits {
+  suspend fn once() -> ()
+}
+
+handler Ready: Waits {
+  fn once() { () }
+}
+
+type Node[M](go: fn() -> () fails {} uses { M })
+
+## Gives `f` a ticket that nobody else has.
+fn pressed[M, Q: Immediate](f: fn(Ticket) -> () fails {} uses { Q }) -> Node[{ M, Q }] {
+  Node(go: || {
+    with desk = Counter {
+      f(desk.stamp())
+    }
+  })
+}
+
+fn waiting[M]() -> Node[{ Waits, M }] {
+  Node(go: || {
+    waits <- Waits
+    waits.once()
+  })
+}
+
+fn all[M, R: Immediate](parts: List[fn() -> Node[M] fails {} uses { R }]) -> Node[{ M, R }] {
+  Node(go: || {
+    nodes = parts.map(|part| part())
+    nodes.each(|node| (node.go)())
+  })
+}
+
+fn say[M, R: Immediate](text: fn() -> String fails {} uses { R }) -> Node[{ Io, M, R }] {
+  Node(go: || {
+    _ = dbg(text())
+  })
+}
+
+## Its result has `M` besides the set of `text`.
+fn part[R: Immediate](text: fn() -> String fails {} uses { R }) { say(|| "part #{text()}") }
+
+fn write[M, Q: Immediate, R: Immediate](
+  on_write: fn() -> (fn(Ticket) -> () fails {} uses { Q }) fails {} uses { R },
+  hint: fn() -> String fails {} uses { R } = || "none",
+) -> Node[{ Io, M, Q, R }] {
+  Node(go: || {
+    _ = dbg(hint())
+    (pressed(on_write()).go)()
+  })
+}
+
+fn main() {
+  with sum = State(0), Ready {
+    add = |t: Ticket| {
+      n = t.n
+      sum.update(|x| x + n)
+    }
+    fn twice(t: Ticket) {
+      add(t)
+      add(t)
+    }
+    page = all(
+      [
+        || pressed(add),
+        || waiting(),
+        || part(|| "#{sum.get()}"),
+        || pressed(twice),
+        || write(on_write: || add),
+        || write(on_write: || twice, hint: || "sum #{sum.get()}"),
+      ],
+    )
+    (page.go)()
+    _ = dbg(sum.get())
+    ()
+  }
+}

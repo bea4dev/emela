@@ -62,6 +62,11 @@ impl Diagnostic {
             ),
         };
         let mut out = Diagnostic::error(message).with_code(code::CAPABILITY_LEAK);
+        if matches!(from, emela_types::LeakFrom::Quantified) {
+            out = out.with_help(
+                "a closure with a name takes a capability-bound value of anyone if the type of its parameter is written: `f = |t: Ticket| ...`",
+            );
+        }
         if let Some(span) = diagnostic.span.and_then(span_of) {
             out = out.with_span(span);
         }
