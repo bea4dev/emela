@@ -10,6 +10,7 @@
 - 状態は，書くのに券が要る `ReactiveState` にし，循環をコンパイルエラーにする（`antiwebui-emelx` の側）．下の `examples/calyx` は，元の `State` を使う JS の版のまま，今の std に合わせた
 - 既定値を書けない所の診断を，E2115 から E2190（仮）に変えた．E2115 は仕様で別の意味になった
 - main に未マージの修正 emela-lang/emela#1331 を取り込んだ．券のように使える範囲が決まった型を操作の引数に取る総称の effect で，build が止まるのを直す
+- LSP でタグの属性の hover，定義へ移動，補完と，タグの中の文字の `#{}` の補完ができる（未マージの emela-lang/emela#1154 を取り込んだ）．Vim と Neovim の設定（`editors/nvim`）は `.emelx` のタグに色を付ける
 
 以下は `experiment-emelx` のときの文書．
 

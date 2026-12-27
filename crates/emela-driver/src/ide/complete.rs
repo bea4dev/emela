@@ -203,7 +203,7 @@ fn lexical(
     use emela_syntax::{DiagnosticCode, SyntaxKind};
     // In a `.emelx`, `#` in markup text is a character, not a comment.
     let lexed = if markup {
-        emela_syntax::lex_markup(before)
+        emela_syntax::lex_markup(before, emela_syntax::SyntaxFeatures::default())
     } else {
         emela_syntax::lex(before)
     };
