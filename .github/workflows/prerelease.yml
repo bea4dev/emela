@@ -25,7 +25,7 @@ jobs:
   resolve:
     name: Resolve tag
     runs-on: ubuntu-latest
-    if: ${{ github.repository_owner == 'emela-lang' }}
+    if: ${{ github.repository_owner == 'emela-lang' || contains(github.event.inputs.tag || github.ref_name, '-calyx.') }}
     permissions: {}
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -57,8 +57,9 @@ jobs:
     strategy:
       matrix:
         include:
+          # Not the latest: the binary needs the libc of the runner or a newer one.
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-22.04
           - target: aarch64-apple-darwin
             os: macos-latest
           - target: x86_64-pc-windows-msvc
@@ -150,6 +151,10 @@ jobs:
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" ./emela-*.tar.gz ./emela-*.zip SHA256SUMS --clobber
           else
+            case "$TAG" in
+              *-calyx.*) set -- --notes "The compiler of the branch calyx-reloaded: https://github.com/$GH_REPO/tree/calyx-reloaded/experiments/emelx" ;;
+              *) set -- --generate-notes ;;
+            esac
             gh release create "$TAG" ./emela-*.tar.gz ./emela-*.zip SHA256SUMS \
-              --prerelease --verify-tag --generate-notes --title "$TAG"
+              --prerelease --verify-tag --title "$TAG" "$@"
           fi

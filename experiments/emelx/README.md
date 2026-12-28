@@ -4,7 +4,21 @@
 
 このブランチ `calyx-reloaded` は，`experiment-emelx` の Calyx を今の main に取り込んだ改良版．native の UI（[AntiWebUI](https://github.com/bea4dev/AntiWebUI)）を Emela で書くために使う．ライブラリは別のリポジトリ `antiwebui-emelx` にある．
 
+### 入れる
+
+Linux（x86_64，glibc 2.35 以降）と macOS（Apple silicon）．
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bea4dev/emela/calyx-reloaded/install.sh |
+  EMELA_REPO=bea4dev/emela EMELA_VERSION=0.30.0-calyx.1 sh
+```
+
+`~/.emela/bin/emela` に入る（公式の emela と同じ場所なので，入れ替わる．別にするなら `EMELA_INSTALL_DIR` を付ける）．
+
+### 変わったこと
+
 `experiment-emelx` から変わったこと
+
 
 - main（0.29.3 の後，`a12cc075`）を取り込んだ．Tasks，Queue，generator，`Io`，`ensure` と一緒に `.emelx` を使える
 - 状態は，書くのに券が要るものにし，循環をコンパイルエラーにする．追跡の土台は std の `Std.Reactive`（実験的機能 `reactive`，`crates/emela-core/lib/std/reactive.emel`）で，画面の部品と `ReactiveState` などの名前は `antiwebui-emelx` にある
