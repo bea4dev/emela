@@ -816,6 +816,8 @@ pub enum LeakFrom {
     Call(SmolStr),
     /// An operation, the init or the release of the handler whose `self` it is.
     Handler(SmolStr),
-    /// A function placed at a quantified function type, which receives the capability.
-    Quantified,
+    /// A function placed at a quantified function type, which receives the capability. `unwritten`
+    /// if it is the name of a closure whose parameter of a capability-bound type has no written
+    /// type: with one, it takes a value of any capability.
+    Quantified { unwritten: bool },
 }

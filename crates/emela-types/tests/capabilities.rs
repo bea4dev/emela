@@ -1685,3 +1685,181 @@ fn allowed() -> Int {
 }
 "#));
 }
+
+/// A closure or a local fn with a written parameter type bound to a capability takes a value of any
+/// capability, unless it lets the capability leave: then it takes those of one, as one without a
+/// written type does (`[type.rules]`).
+#[test]
+fn closures_with_a_written_type() {
+    insta::assert_snapshot!(run(r#"
+effect Desk {
+  fn stamp() -> Ticket
+}
+
+type Ticket(n: Int) uses Desk
+
+handler Clerk: Desk {
+  fn stamp() { Ticket(1) }
+}
+
+fn pressed[Q](f: fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q } {
+  with desk = Clerk {
+    f(desk.stamp())
+  }
+}
+
+fn any_capability() {
+  with sum = State(0) {
+    add = |t: Ticket| sum.set(sum.get() + t.n)
+    fn twice(t: Ticket) {
+      add(t)
+      add(t)
+    }
+    pressed(add)
+    pressed(twice)
+  }
+}
+
+fn one_capability() {
+  with desk = Clerk {
+    with kept = State([desk.stamp()]) {
+      same = |t: Ticket| t
+      held = |t: Ticket| || t.n
+      keep = |t: Ticket| kept.set([t])
+      fn listed(t: Ticket) { [t] }
+      through = |t: Ticket| same(t)
+      keep(same(desk.stamp()))
+      kept.set(listed(through(desk.stamp())))
+      held(desk.stamp())() + kept.get().length()
+    }
+  }
+}
+
+fn never_called() {
+  with sum = State(0) {
+    pure_inside = |t: Ticket| sum.update(|x| x + t.n)
+    sum.get()
+  }
+}
+
+fn of_one_type() {
+  with desk = Clerk {
+    none = |t: Ticket| []
+    both = |t: Ticket| [t, desk.stamp()]
+    [none, both].length()
+  }
+}
+
+fn chosen(first: Bool) {
+  with desk = Clerk {
+    one = |t: Ticket| t.n
+    two = |t: Ticket| t.n * 2
+    same = |t: Ticket| t
+    also = |t: Ticket| desk.stamp()
+    chosen = if first { one } else { two }
+    pressed(|t| { _ = chosen(t) })
+    (if first { one } else { two })(desk.stamp()) + (if first { same } else { also })(desk.stamp()).n
+  }
+}
+"#));
+}
+
+/// Such a closure that lets the capability leave cannot be placed at a quantified function type.
+#[test]
+fn closures_that_let_a_capability_leave() {
+    insta::assert_snapshot!(run(r#"
+effect Desk {
+  fn stamp() -> Ticket
+}
+
+type Ticket(n: Int) uses Desk
+
+handler Clerk: Desk {
+  fn stamp() { Ticket(1) }
+}
+
+fn pressed[Q](f: fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q } {
+  with desk = Clerk {
+    f(desk.stamp())
+  }
+}
+
+fn keeps() {
+  with desk = Clerk {
+    with kept = State([desk.stamp()]) {
+      keep = |t: Ticket| kept.set([t])
+      pressed(keep)
+    }
+  }
+}
+
+fn asked[A, Q](f: fn(Ticket) -> A fails {} uses { Q }) -> A uses { Q } {
+  with desk = Clerk {
+    f(desk.stamp())
+  }
+}
+
+fn same_top(t: Ticket) -> Ticket { t }
+
+fn returned() {
+  same = |t: Ticket| t
+  _ = asked(same)
+  _ = asked(same_top)
+  asked(worth)
+}
+
+fn worth(t: Ticket) -> Int { t.n }
+"#));
+}
+
+/// Without a written type it takes values of one capability, so it cannot be placed at a quantified
+/// function type twice, and E4405 says to write the type.
+#[test]
+fn closure_without_a_written_type() {
+    insta::assert_snapshot!(run(r#"
+effect Desk {
+  fn stamp() -> Ticket
+}
+
+type Ticket(n: Int) uses Desk
+
+handler Clerk: Desk {
+  fn stamp() { Ticket(1) }
+}
+
+fn pressed[Q](f: fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q } {
+  with desk = Clerk {
+    f(desk.stamp())
+  }
+}
+
+fn worth(t: Ticket) -> Int { t.n }
+
+fn unwritten() {
+  with sum = State(0) {
+    add = |t| sum.set(sum.get() + worth(t))
+    pressed(add)
+    pressed(add)
+  }
+}
+"#));
+}
+
+/// The parameter of a capability type decides nothing, written or not (`[fn.loop]`).
+#[test]
+fn closure_with_a_parameter_of_a_capability_type() {
+    insta::assert_snapshot!(run(r#"
+fn with_counter[Q](f: fn(use Counter) -> Int uses { Q }) -> Int uses { Counters, Q } {
+  with c = Counters.Open(1) {
+    f(c)
+  }
+}
+
+fn of_a_capability_type() {
+  with Plain, own = Counters.Open(2) {
+    next = |c: use Counter| c.next() + own.next()
+    with_counter(next) + with_counter(next)
+  }
+}
+"#));
+}

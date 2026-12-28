@@ -1,0 +1,25 @@
+---
+source: crates/emela-types/tests/capabilities.rs
+expression: "run(r#\"\neffect Desk {\n  fn stamp() -> Ticket\n}\n\ntype Ticket(n: Int) uses Desk\n\nhandler Clerk: Desk {\n  fn stamp() { Ticket(1) }\n}\n\nfn pressed[Q](f: fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q } {\n  with desk = Clerk {\n    f(desk.stamp())\n  }\n}\n\nfn keeps() {\n  with desk = Clerk {\n    with kept = State([desk.stamp()]) {\n      keep = |t: Ticket| kept.set([t])\n      pressed(keep)\n    }\n  }\n}\n\nfn asked[A, Q](f: fn(Ticket) -> A fails {} uses { Q }) -> A uses { Q } {\n  with desk = Clerk {\n    f(desk.stamp())\n  }\n}\n\nfn same_top(t: Ticket) -> Ticket { t }\n\nfn returned() {\n  same = |t: Ticket| t\n  _ = asked(same)\n  _ = asked(same_top)\n  asked(worth)\n}\n\nfn worth(t: Ticket) -> Int { t.n }\n\"#)"
+---
+pressed: ∀ Q. fn(fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q }
+  f: fn(Ticket) -> () uses { '0 }
+  desk: use Desk
+keeps: fn() -> () uses { any }
+  desk: use Desk
+  kept: use State[List[Ticket]]
+  t: Ticket
+  keep: fn(Ticket) -> () uses { any, kept, desk }
+asked: ∀ A, Q. fn(fn(Ticket) -> A fails {} uses { Q }) -> A uses { Q }
+  f: fn(Ticket) -> '0 uses { '1 }
+  desk: use Desk
+same_top: fn(Ticket) -> Ticket
+  t: Ticket
+returned: fn() -> Int
+  t: Ticket
+  same: fn(Ticket) -> Ticket
+worth: fn(Ticket) -> Int
+  t: Ticket
+`t` CapabilityLeak { cap: "any", from: Quantified { unwritten: false }, made_at: None }
+`same` CapabilityLeak { cap: "Desk", from: Quantified { unwritten: false }, made_at: None }
+`same_top` CapabilityLeak { cap: "Desk", from: Quantified { unwritten: false }, made_at: None }

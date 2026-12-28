@@ -1,0 +1,50 @@
+---
+source: crates/emela-types/tests/capabilities.rs
+expression: "run(r#\"\neffect Desk {\n  fn stamp() -> Ticket\n}\n\ntype Ticket(n: Int) uses Desk\n\nhandler Clerk: Desk {\n  fn stamp() { Ticket(1) }\n}\n\nfn pressed[Q](f: fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q } {\n  with desk = Clerk {\n    f(desk.stamp())\n  }\n}\n\nfn any_capability() {\n  with sum = State(0) {\n    add = |t: Ticket| sum.set(sum.get() + t.n)\n    fn twice(t: Ticket) {\n      add(t)\n      add(t)\n    }\n    pressed(add)\n    pressed(twice)\n  }\n}\n\nfn one_capability() {\n  with desk = Clerk {\n    with kept = State([desk.stamp()]) {\n      same = |t: Ticket| t\n      held = |t: Ticket| || t.n\n      keep = |t: Ticket| kept.set([t])\n      fn listed(t: Ticket) { [t] }\n      through = |t: Ticket| same(t)\n      keep(same(desk.stamp()))\n      kept.set(listed(through(desk.stamp())))\n      held(desk.stamp())() + kept.get().length()\n    }\n  }\n}\n\nfn never_called() {\n  with sum = State(0) {\n    pure_inside = |t: Ticket| sum.update(|x| x + t.n)\n    sum.get()\n  }\n}\n\nfn of_one_type() {\n  with desk = Clerk {\n    none = |t: Ticket| []\n    both = |t: Ticket| [t, desk.stamp()]\n    [none, both].length()\n  }\n}\n\nfn chosen(first: Bool) {\n  with desk = Clerk {\n    one = |t: Ticket| t.n\n    two = |t: Ticket| t.n * 2\n    same = |t: Ticket| t\n    also = |t: Ticket| desk.stamp()\n    chosen = if first { one } else { two }\n    pressed(|t| { _ = chosen(t) })\n    (if first { one } else { two })(desk.stamp()) + (if first { same } else { also })(desk.stamp()).n\n  }\n}\n\"#)"
+---
+pressed: ∀ Q. fn(fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q }
+  f: fn(Ticket) -> () uses { '0 }
+  desk: use Desk
+any_capability: fn() -> ()
+  sum: use State[Int]
+  t: Ticket
+  add: fn(Ticket) -> () uses { sum }
+  twice: fn(Ticket) -> () uses { sum }
+  t: Ticket
+one_capability: fn() -> Int
+  desk: use Desk
+  kept: use State[List[Ticket]]
+  t: Ticket
+  same: fn(Ticket) -> Ticket
+  t: Ticket
+  held: fn(Ticket) -> fn() -> Int uses { desk }
+  t: Ticket
+  keep: fn(Ticket) -> () uses { kept, desk }
+  listed: fn(Ticket) -> List[Ticket]
+  t: Ticket
+  t: Ticket
+  through: fn(Ticket) -> Ticket uses { desk }
+never_called: fn() -> Int
+  sum: use State[Int]
+  t: Ticket
+  x: Int
+  pure_inside: fn(Ticket) -> () uses { sum }
+of_one_type: fn() -> Int
+  desk: use Desk
+  t: Ticket
+  none: fn(Ticket) -> List[Ticket] uses { desk }
+  t: Ticket
+  both: fn(Ticket) -> List[Ticket] uses { desk }
+chosen: fn(Bool) -> Int
+  first: Bool
+  desk: use Desk
+  t: Ticket
+  one: fn(Ticket) -> Int
+  t: Ticket
+  two: fn(Ticket) -> Int
+  t: Ticket
+  same: fn(Ticket) -> Ticket
+  t: Ticket
+  also: fn(Ticket) -> Ticket uses { desk }
+  chosen: fn(Ticket) -> Int
+  t: Ticket

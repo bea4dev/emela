@@ -1,0 +1,71 @@
+# A closure or a local fn with a name whose parameter has a written type bound to a capability takes
+# a value of any capability, however often it is used (`[type.rules]`). One that lets the value out
+# takes those of one capability.
+import Std.State.{State}
+
+effect Desk {
+  fn stamp() -> Ticket
+}
+
+type Ticket(n: Int) uses Desk
+
+handler From(n: Int): Desk {
+  init(n: Int) { Self(n:) }
+  fn stamp() { Ticket(n: self.n) }
+}
+
+## Gives `f` a ticket that nobody else has.
+fn pressed[Q](first: Int, f: fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q } {
+  with desk = From(first) {
+    f(desk.stamp())
+  }
+}
+
+fn asked[A, Q](f: fn(Ticket) -> A fails {} uses { Q }) -> A uses { Q } {
+  with desk = From(40) {
+    f(desk.stamp())
+  }
+}
+
+fn main() {
+  with sum = State(0), own = From(100) {
+    add = |t: Ticket| sum.set(sum.get() + t.n)
+    fn twice(t: Ticket) {
+      add(t)
+      add(t)
+    }
+    pressed(1, add)
+    pressed(10, add)
+    pressed(100, twice)
+    add(own.stamp())
+    _ = dbg(sum.get())
+
+    # Chosen among several, and called by another one.
+    worth = |t: Ticket| t.n
+    more = |t: Ticket| worth(t) + 1
+    chosen = if sum.get() > 0 { more } else { worth }
+    _ = dbg((asked(chosen), asked(worth), chosen(own.stamp())))
+
+    # What it lets out has the capability of `own`.
+    same = |t: Ticket| t
+    with kept = State([own.stamp()]) {
+      keep = |t: Ticket| kept.set([same(t), ..kept.get()])
+      keep(own.stamp())
+      [own.stamp()].each(keep)
+      _ = dbg(kept.get().map(|t| t.n))
+      ()
+    }
+  }
+  of_one_type()
+}
+
+## Two that need to be of one type take those of one capability, where the definition needs none of
+## its closures to take more.
+fn of_one_type() {
+  with own = From(7) {
+    none = |t: Ticket| []
+    both = |t: Ticket| [t, own.stamp()]
+    _ = dbg([none, both].map(|f| f(own.stamp()).length()))
+    ()
+  }
+}

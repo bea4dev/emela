@@ -1,0 +1,12 @@
+---
+source: crates/emela-types/tests/capabilities.rs
+expression: "run(r#\"\nfn with_counter[Q](f: fn(use Counter) -> Int uses { Q }) -> Int uses { Counters, Q } {\n  with c = Counters.Open(1) {\n    f(c)\n  }\n}\n\nfn of_a_capability_type() {\n  with Plain, own = Counters.Open(2) {\n    next = |c: use Counter| c.next() + own.next()\n    with_counter(next) + with_counter(next)\n  }\n}\n\"#)"
+---
+with_counter: ∀ Q, E(f). fn(fn(use Counter) -> Int fails E(f) uses { Q }) -> Int fails E(f) uses { Counters, Q }
+  f: fn(use Counter) -> Int fails '1 uses { '0 }
+  c: use Counter
+of_a_capability_type: fn() -> Int uses { any, any }
+  own: use Counter
+  c: use Counter
+  next: fn(use Counter) -> Int uses { any, any, own }
+`next` CapabilityLeak { cap: "any", from: Quantified { unwritten: false }, made_at: None }
