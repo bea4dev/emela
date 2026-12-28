@@ -37,7 +37,17 @@ const ROUTER: &str = "import Util\nimport Web\nimport Web.Client\n\npub fn route
 
 /// The compiler's own version: a dependency written for it gets no W2301, whatever the
 /// workspace version is.
-const COMPILER: &str = env!("CARGO_PKG_VERSION");
+/// Without what a prerelease has after `-`, as `emela new` writes it.
+const COMPILER: &str = env!("CARGO_PKG_VERSION").split_at(released_len()).0;
+
+const fn released_len() -> usize {
+    let version = env!("CARGO_PKG_VERSION").as_bytes();
+    let mut n = 0;
+    while n < version.len() && version[n] != b'-' {
+        n += 1;
+    }
+    n
+}
 
 fn pome(
     name: &str,

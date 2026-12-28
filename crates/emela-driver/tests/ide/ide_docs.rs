@@ -218,7 +218,7 @@ fn pome_and_std_docs_in_all_three_queries() {
             dir: "/deps/quince".into(),
             last_element: "quince".into(),
             module: None,
-            emela: Some(env!("CARGO_PKG_VERSION").into()),
+            emela: env!("CARGO_PKG_VERSION").split('-').next().map(Into::into),
             targets: None,
             version: "v1.0.0".into(),
             dependencies: vec![],

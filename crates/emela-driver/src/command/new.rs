@@ -91,8 +91,14 @@ fn pome_toml(source: Option<&str>, last: &str) -> String {
     };
     format!(
         "[pome]\n{name}version = \"0.1.0\"\nemela = \"{}\"\n",
-        env!("CARGO_PKG_VERSION")
+        released(env!("CARGO_PKG_VERSION"))
     )
+}
+
+/// `version` without what comes after `-` in a prerelease of the compiler (`0.30.0-calyx.1`), which
+/// `[pome].emela` cannot have (E2304).
+fn released(version: &str) -> &str {
+    version.split('-').next().unwrap_or(version)
 }
 
 /// The checks only `emela new` makes on the last segment; a hand-written `Pome.toml` may still
@@ -256,7 +262,8 @@ mod tests {
         let toml = contents(&created("hello", false), "Pome.toml")
             .unwrap()
             .to_owned();
-        let expected = format!("emela = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+        let expected = format!("emela = \"{}\"\n", released(env!("CARGO_PKG_VERSION")));
         assert!(toml.contains(&expected), "{toml}");
+        assert_eq!(released("0.30.0-calyx.1"), "0.30.0");
     }
 }
