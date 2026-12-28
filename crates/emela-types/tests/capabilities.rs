@@ -1567,6 +1567,14 @@ fn never_called() {
   }
 }
 
+fn of_one_type() {
+  with desk = Clerk {
+    none = |t: Ticket| []
+    both = |t: Ticket| [t, desk.stamp()]
+    [none, both].length()
+  }
+}
+
 fn chosen(first: Bool) {
   with desk = Clerk {
     one = |t: Ticket| t.n
@@ -1608,6 +1616,21 @@ fn keeps() {
       pressed(keep)
     }
   }
+}
+
+fn asked[A, Q](f: fn(Ticket) -> A fails {} uses { Q }) -> A uses { Q } {
+  with desk = Clerk {
+    f(desk.stamp())
+  }
+}
+
+fn same_top(t: Ticket) -> Ticket { t }
+
+fn returned() {
+  same = |t: Ticket| t
+  _ = asked(same)
+  _ = asked(same_top)
+  asked(worth)
 }
 
 fn worth(t: Ticket) -> Int { t.n }

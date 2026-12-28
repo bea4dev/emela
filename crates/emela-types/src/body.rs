@@ -52,8 +52,9 @@ mod with;
 
 /// The result of inferring one group of definitions. Types have unification bindings followed.
 pub(crate) struct BodyTypes {
-    /// The closures and local fns quantified by their written parameter types that let a
-    /// capability they receive leave (`[type.rules]`).
+    /// The closures and local fns quantified by their written parameter types, and those of them
+    /// that let a capability they receive leave (`[type.rules]`).
+    pub(crate) self_quantified: FxHashSet<ExprId>,
     pub(crate) letting_leave: FxHashSet<ExprId>,
     pub(crate) exprs: SparseMap<ExprId, Ty>,
     pub(crate) pats: SparseMap<PatId, Ty>,
@@ -464,6 +465,7 @@ pub(crate) fn fn_parts(program: &Program, def: DefId) -> Option<FnParts<'_>> {
 }
 
 impl<'a> BodyInfer<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         program: &'a Program,
         ty_table: &'a TyTable,
@@ -1093,6 +1095,7 @@ impl<'a> BodyInfer<'a> {
             type_rows.insert(expr, rows);
         }
         BodyTypes {
+            self_quantified: self.self_quantified,
             letting_leave: self.letting_leave,
             exprs,
             pats,

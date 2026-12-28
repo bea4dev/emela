@@ -285,15 +285,26 @@ pub fn check_program_with(program: &Program, options: &CheckOptions) -> ProgramT
 /// receives leave is known only once the sets are solved, so the group is inferred again without
 /// quantifying those that do. That only makes more sets flow together, so one that let a
 /// capability leave still does, and this ends.
+///
+/// A program that needs none of them quantified is not rejected because of them: where an error is
+/// left (two of them bound to one type variable, `pick(f, g)`), and there is none without
+/// quantifying any, that is taken.
 fn infer_group(infer: impl Fn(&FxHashSet<ExprId>) -> BodyTypes) -> BodyTypes {
     let mut not_quantified = FxHashSet::default();
-    loop {
+    let body = loop {
         let body = infer(&not_quantified);
         if body.letting_leave.is_empty() {
-            return body;
+            break body;
         }
         not_quantified.extend(body.letting_leave.iter().copied());
+    };
+    let fails = |body: &BodyTypes| body.diags.iter().any(|d| !d.kind.is_warning());
+    if body.self_quantified.is_empty() || !fails(&body) {
+        return body;
     }
+    not_quantified.extend(body.self_quantified.iter().copied());
+    let plain = infer(&not_quantified);
+    if fails(&plain) { body } else { plain }
 }
 
 /// Orders the definitions to infer (fns with bodies, consts, handlers, layers, trait default

@@ -2140,6 +2140,7 @@ impl BodyInfer<'_> {
         self.check_task_items();
         self.check_with_values();
         self.check_argument_values();
+        self.check_skolemized();
         for (cap, span) in self.ctx.take_escapes() {
             self.push_leak(&cap, span);
         }
@@ -2280,6 +2281,39 @@ impl BodyInfer<'_> {
         ["Tasks", "Spawn"]
             .iter()
             .any(|name| self.program.std_def("Task", name) == Some(effect))
+    }
+
+    /// A function placed at a quantified function type does not return what it receives, nor fail
+    /// with it (`[type.rules]`): `pressed(same)` with `fn same(t: Ticket) -> Ticket { t }`.
+    fn check_skolemized(&mut self) {
+        for f in self.ctx.take_skolemized() {
+            let mut found = Vec::new();
+            caps_of(&self.ctx.resolve(&f.ret), &mut found);
+            let fails = self.ctx.resolve_row(&f.fails);
+            for a in fails.tags().flat_map(|t| &t.args) {
+                caps_of(a, &mut found);
+            }
+            let leaving = found.into_iter().find_map(|e| match e {
+                RowElem::Cap(c) if matches!(c.id, CapId::Skolem(i) if f.skolems.contains(&i)) => {
+                    Some(c)
+                }
+                _ => None,
+            });
+            let Some(cap) = leaving else {
+                continue;
+            };
+            let diag = Diagnostic {
+                span: f.span,
+                kind: DiagnosticKind::CapabilityLeak {
+                    cap: cap.name,
+                    from: LeakFrom::Quantified { unwritten: false },
+                    made_at: None,
+                },
+            };
+            if !self.diags.contains(&diag) {
+                self.diags.push(diag);
+            }
+        }
     }
 
     /// What a call returns, and its errors, cannot have the capability of an effect alias that is
