@@ -51,6 +51,10 @@ pub const OPTION_ERROR_OPERATORS: &str = "option-error-operators";
 /// The experimental feature `ensure` (`[fn.ensure]`), which the parser reads.
 pub use emela_syntax::ENSURE;
 
+/// The experimental feature that shows `Rootstock.Kernel` to the modules that enable it
+/// (`[module.resolution]`, [`ModuleMap::can_see`]).
+pub const KERNEL: &str = "kernel";
+
 /// The experimental feature of the unsigned integer types (`[intro.experimental]`), stable since
 /// 0.30: its name is still accepted, with W2304.
 pub const UNSIGNED_INT: &str = "unsigned-int";

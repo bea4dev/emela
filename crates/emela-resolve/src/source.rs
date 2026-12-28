@@ -222,10 +222,16 @@ impl ModuleMap {
     }
 
     /// Whether `module` exists for `importer`, as far as the modules under `Rootstock` go: only
-    /// the bundled core and std see those (`[module.resolution]`). The other rules of visibility
-    /// are in [`ModuleMap::lookup_from`].
+    /// the bundled core and std see those, and `Rootstock.Kernel` the modules that enable the
+    /// experimental feature `kernel` too (`[module.resolution]`). What a dependency does with it is
+    /// as little checked as an `@external`, so the project has to allow that one as well. The other
+    /// rules of visibility are in [`ModuleMap::lookup_from`].
     pub fn can_see(&self, importer: ModuleId, module: ModuleId) -> bool {
-        !self.is_rootstock(module) || self.is_core(importer)
+        !self.is_rootstock(module)
+            || self.is_core(importer)
+            || self.modules[module].name.to_string() == "Rootstock.Kernel"
+                && self.has_feature(importer, crate::KERNEL)
+                && self.package_of(importer).is_none_or(|p| p.external_allowed)
     }
 
     /// Whether a module is a bundled one under `Rootstock` (`[lib.layers]`).
@@ -782,6 +788,23 @@ mod tests {
         for other in [main, router] {
             assert_eq!(map.lookup_from(other, &name), None);
         }
+
+        // With the feature `kernel`, one of them. A dependency has to be allowed too.
+        let (kernel, _) = map.add_core(
+            ModuleName::parse("Rootstock.Kernel"),
+            PathBuf::from("/somewhere/else/kernel"),
+        );
+        let its_name = ModuleName::parse("Rootstock.Kernel");
+        assert_eq!(map.lookup_from(main, &its_name), None);
+        for other in [main, router] {
+            map.set_features(other, [crate::KERNEL]);
+            assert_eq!(map.lookup_from(other, &name), None);
+        }
+        assert_eq!(map.lookup_from(main, &its_name), Some(kernel));
+        assert_eq!(map.lookup_from(router, &its_name), None);
+        let package = map.package_of[&router];
+        map.allow_external(package);
+        assert_eq!(map.lookup_from(router, &its_name), Some(kernel));
     }
 
     #[test]

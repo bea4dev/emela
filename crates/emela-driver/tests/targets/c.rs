@@ -1008,6 +1008,127 @@ fn suspend_externals_complete_later() {
     assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
 }
 
+/// A host with an event loop of its own, that of a window for example: it runs inside a callback of
+/// `em_after`, and the program goes on inside it.
+const LOOP_C: &str = r#"#include <poll.h>
+#include <stdio.h>
+
+#include "emela.h"
+
+static em_task *waiting = NULL;
+static int told = 0;
+static bool left = false;
+
+void host_happens(em_task *task) { waiting = task; }
+
+void host_leave(void) { left = true; }
+
+static void its_loop(em_task *task, void *ctx) {
+  (void)ctx;
+  while (em_run_ready() && !left) {
+    if (waiting != NULL && told < 3) {
+      em_task *t = waiting;
+      waiting = NULL;
+      em_complete_int(t, ++told);
+      continue;
+    }
+    em_wait waits[8];
+    struct pollfd fds[8];
+    int64_t ms;
+    size_t n = em_waits(waits, 8, &ms);
+    if (n != 1 || waits[0].writes || ms < 0) printf("%zu descriptors, %d ms\n", n, (int)ms);
+    for (size_t i = 0; i < n; i++) {
+      fds[i] = (struct pollfd){waits[i].fd, waits[i].writes ? POLLOUT : POLLIN, 0};
+    }
+    poll(fds, (nfds_t)n, (int)ms);
+  }
+  printf("left the loop\n");
+  fflush(stdout);
+  em_complete_unit(task);
+}
+
+void host_loop(em_task *task) { em_after(0, task, its_loop, NULL); }
+"#;
+
+const LOOP_EMEL: &str = r##"import Std.Clock.{Clock, SystemClock}
+import Std.Console.{Console, SystemConsole}
+import Std.Task.{Tasks}
+
+@external(c, "./host.c", "host_loop")
+suspend fn host_loop() -> ()
+
+@external(c, "./host.c", "host_happens")
+suspend fn host_happens() -> Int
+
+@external(c, "./host.c", "host_leave")
+fn host_leave() -> ()
+
+effect Host {
+  suspend fn its_loop() -> ()
+  suspend fn happens() -> Int
+  fn leave() -> ()
+}
+
+handler HostLoop: Host {
+  fn its_loop() { host_loop() }
+  fn happens() { host_happens() }
+  fn leave() { host_leave() }
+}
+
+fn main() {
+  with SystemConsole, SystemClock, HostLoop, tasks = Tasks() {
+    console <- Console
+    clock <- Clock
+    host <- Host
+    window = tasks.start(|| host.its_loop())
+    events = tasks.start(|| {
+      loop next() {
+        n = host.happens()
+        console.print_line("event #{n}")
+        if n < 3 { next() }
+      }
+    })
+    clock.sleep(20)
+    events.join()
+    console.print_line("slept")
+    host.leave()
+    window.join()
+    console.print_line("done")
+  }
+}
+"##;
+
+#[test]
+fn a_host_can_have_a_loop_of_its_own() {
+    if !have_cc() {
+        return;
+    }
+    let (dir, input) = disk_project("host-loop", LOOP_EMEL, LOOP_C);
+    let options = RunOptions {
+        out_dir: dir.join("out"),
+        js_host: emela_driver::js_host_program(),
+        args: Vec::new(),
+        output: Output::Capture,
+    };
+    let (analysis, output) = run(
+        &OsFs,
+        &input,
+        &mut Lower::default().with_target(Target::Native),
+        &mut leak_checked(),
+        &options,
+        |_, _| {},
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(codes(&analysis), []);
+    let output = output.unwrap();
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(
+        text(&output.stdout),
+        "event 1\nevent 2\nevent 3\nslept\nleft the loop\ndone\n"
+    );
+    assert_eq!(output.code, 0);
+}
+
 #[test]
 fn suspend_externals_misbehaving() {
     if !have_cc() {

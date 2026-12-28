@@ -96,4 +96,26 @@ void em_on_writable(int fd, em_task *task, em_callback callback, void *ctx);
  * replaces the callback. */
 void em_on_cancel(em_task *task, em_callback callback, void *ctx);
 
+/* For a host that has an event loop of its own, that of a window for example, on the runtime's
+ * thread. It enters it inside a callback of `em_after`, and leaves it to end the callback. Tasks
+ * that it completes in between go on at once, and this does what the loop of the runtime would do
+ * meanwhile, without waiting: the timers that are due, the file descriptors that are ready, the
+ * completions from other threads, and the fibers that let the host have a turn. Returns whether
+ * the program goes on: with false, the host leaves its loop.
+ *
+ * It also sets the time that `em_after` counts from, so it is called before tasks are completed,
+ * as well as after. */
+bool em_run_ready(void);
+
+/* What the loop of the runtime waits for, so that a host in a loop of its own can call
+ * `em_run_ready` when it is time: the file descriptors, of which `to` gets at most `cap`, and
+ * the milliseconds until the first timer, or -1 without one. The first descriptor is the one that
+ * completions from other threads make readable. Returns how many there are. */
+typedef struct em_wait {
+  int fd;
+  /* Until it can be written to, not read from. */
+  bool writes;
+} em_wait;
+size_t em_waits(em_wait *to, size_t cap, int64_t *ms);
+
 #endif

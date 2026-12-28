@@ -3033,6 +3033,31 @@ static void em_loop_turn(bool block) {
   }
 }
 
+/* Whether a turn of the loop that does not wait would find something. */
+static bool em_loop_ready(void) {
+  if (em_fds.len > 0) return true;
+  if (em_timers.len > 0 && em_timers.items[0]->at <= em_loop_now) return true;
+  pthread_mutex_lock(&em_inbox_lock);
+  bool any = em_inbox_head != NULL || em_inbox_twice != NULL;
+  pthread_mutex_unlock(&em_inbox_lock);
+  return any;
+}
+
+size_t em_waits(em_wait *to, size_t cap, int64_t *ms) {
+  em_require_runtime_thread("em_waits");
+  size_t n = em_fds.len + 1;
+  for (size_t i = 0; i < n && i < cap; i++) {
+    to[i] = i == 0 ? (em_wait){em_wake_fds[0], false}
+                   : (em_wait){em_fds.items[i - 1]->fd, em_fds.items[i - 1]->kind == EM_REG_WRITE};
+  }
+  *ms = -1;
+  if (em_timers.len > 0) {
+    int64_t d = em_timers.items[0]->at - em_now_ms();
+    *ms = d < 0 ? 0 : d;
+  }
+  return n;
+}
+
 /* The run ended: what is still registered is dropped. Tasks left uncompleted are not freed (the
  * host may still complete them from another thread; that completion is discarded). */
 static void em_loop_reset(void) {
@@ -3126,6 +3151,19 @@ static void em_run_laters(void) {
     em_drop(fs.items[i]);
   }
   em_vec_free(&fs);
+}
+
+bool em_run_ready(void) {
+  em_require_runtime_thread("em_run_ready");
+  if (!em_in_run || em_run_over) return false;
+  em_loop_now = em_now_ms();
+  do {
+    /* Turns that find nothing to do are most of them, and each would ask the system. */
+    if (em_laters.len > 0) em_run_laters();
+    else if (em_loop_ready()) em_loop_turn(false);
+    else em_loop_collect();
+  } while (!em_run_over && em_laters.len > 0);
+  return !em_run_over;
 }
 
 void em_run(em_word (*entry)(void), int32_t repr, bool suspends) {
