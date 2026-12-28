@@ -1732,6 +1732,54 @@ fn main() {
         "hidden_capability_sets",
         include_str!("../../emela-codegen-c/tests/programs/hidden_capability_sets.emel"),
     ),
+    // `Std.Reactive` (experimental): what `Rootstock.Kernel.bound` returns is called as any other
+    // function value, with a table that it leaves.
+    (
+        "reactive_kept_functions",
+        r##"# experimental: reactive
+import Std.Reactive
+import Std.Reactive.{ReadState, Writable}
+
+effect Rate {
+  fn rate() -> Int
+}
+
+handler Fixed(n: Int): Rate {
+  init(n: Int) { Self(n:) }
+  fn rate() { self.n }
+}
+
+fn total(count: use ReadState[Int]) -> Int uses { Rate } {
+  rate <- Rate
+  count.get() * rate.rate()
+}
+
+fn main() {
+  Reactive.run(|scope| {
+    with count = Writable(scope, 1) {
+      with Fixed(500) {
+        (first, reads) = Reactive.compute(scope, || total(count))
+        _ = dbg(first)
+        Reactive.follow(scope, reads, || total(count), 0, |times, now| {
+          _ = dbg((times, now))
+          times + 1
+        })
+        Reactive.on_end(scope, || {
+          _ = dbg(total(count))
+          ()
+        })
+      }
+      with Fixed(1) {
+        Reactive.turn(scope, |ticket| count.update(ticket, |n| n + 1))
+        Reactive.settle(scope)
+        Reactive.turn(scope, |ticket| count.update(ticket, |n| n + 1))
+        Reactive.settle(scope)
+      }
+    }
+  })
+}
+"##,
+    ),
     // `[effect.handler]`: loops and local fns inside a handler with type parameters, in its init,
     // release, operations and inner handlers, and the functions of its bounds called in them.
     (

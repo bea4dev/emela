@@ -235,9 +235,10 @@ impl StartCall {
 }
 
 /// What is needed to lower the operations of `Rootstock.Kernel` whose last
-/// arguments are functions that the runtime calls, or that they return (`bound`). If the R of such a function needs a table, it is
-/// wrapped in a parameterless function that calls it with the current table (the runtime calls it
-/// with no arguments).
+/// arguments are functions that the runtime calls, or that they return (`bound`). If the R of such
+/// a function needs a table, it is wrapped in a function that calls it with the current table. The
+/// runtime calls that one without a table. What `bound` returns is a function value of the
+/// language, so it takes a table as every other one does ([`FnType::ev`]), and leaves it.
 pub(super) struct RuntimeCall {
     op: FiberOp,
     /// The last arguments.
@@ -252,9 +253,12 @@ struct FnArg {
     /// The type says that it may wait, and what calls it cannot (`bound`): the call in the wrapping
     /// function is then a call in place (`lower/place.rs`).
     in_place: bool,
-    /// Its parameters (only `when_done` and `bound` have a function with one), and its type wrapped in a function
-    /// without the evidence table.
+    /// The parameters of the function that wraps it (only `when_done` and `bound` have a function
+    /// with one), without the table that it leaves.
     params: Vec<Local>,
+    /// The table that the wrapping function takes and leaves (`bound`).
+    unused_ev: Option<Local>,
+    /// The type of the wrapping function.
     wrapped_ty: TypeId,
     f: Local,
 }
@@ -272,7 +276,7 @@ impl RuntimeCall {
             }
             let args = f.params.iter().copied().map(Expr::Var);
             let wrapped = Expr::Lambda {
-                params: f.params.clone(),
+                params: f.params.iter().copied().chain(f.unused_ev).collect(),
                 ty: f.wrapped_ty,
                 body: Box::new(Expr::Call {
                     callee: Callee::Indirect(Box::new(Expr::Var(f.f))),
@@ -354,11 +358,14 @@ impl Lowerer<'_> {
                     let ev = self.ty_takes_ev(ty).then(|| self.ev_arg());
                     let tys: Vec<TypeId> = f.params.iter().map(|t| self.ty(t)).collect();
                     let params = tys.iter().map(|&t| self.module.local("x", t)).collect();
-                    let in_place = matches!(which, FiberFn::Bound)
-                        && call.suspends
-                        && !self.ty_suspends(&fn_ty.ret);
-                    let suspends = call.suspends && !in_place;
-                    let wrapped_ty = self.wrapped_ty(ty, tys, Call { suspends, ..call });
+                    let bound = matches!(which, FiberFn::Bound);
+                    let in_place = bound && call.suspends && !self.ty_suspends(&fn_ty.ret);
+                    let (unused_ev, wrapped_ty) = if bound {
+                        let ev = self.module.local("ev", TypeId::EVIDENCE);
+                        (Some(ev), self.ty(&fn_ty.ret))
+                    } else {
+                        (None, self.wrapped_ty(ty, tys, call))
+                    };
                     let ir_ty = self.ty(ty);
                     let f = self.module.local("f", ir_ty);
                     fns.push(FnArg {
@@ -366,6 +373,7 @@ impl Lowerer<'_> {
                         ev,
                         in_place,
                         params,
+                        unused_ev,
                         wrapped_ty,
                         f,
                     });
