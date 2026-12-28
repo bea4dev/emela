@@ -50,6 +50,11 @@ impl Diagnostic {
                     format!("made for this function by `{callee}`")
                 },
             ),
+            emela_types::LeakFrom::Argument => (
+                format!("capability `{cap}` leaves the call that it was passed to"),
+                "an effect alias passed as an argument is a capability for that call only"
+                    .to_owned(),
+            ),
             emela_types::LeakFrom::Handler(handler) => (
                 format!("capability `{cap}` leaves the handler `{handler}`"),
                 String::new(),

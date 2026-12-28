@@ -818,6 +818,8 @@ pub enum LeakFrom {
     /// A function that provides its effect, or the capability, to the function passed to it
     /// (`Tasks`).
     Call(SmolStr),
+    /// The call that an effect alias is an argument of.
+    Argument,
     /// An operation, the init or the release of the handler whose `self` it is.
     Handler(SmolStr),
     /// A function placed at a quantified function type, which receives the capability.

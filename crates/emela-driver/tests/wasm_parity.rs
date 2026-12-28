@@ -1732,6 +1732,10 @@ fn main() {
         "hidden_capability_sets",
         include_str!("../../emela-codegen-c/tests/programs/hidden_capability_sets.emel"),
     ),
+    (
+        "alias_arguments",
+        include_str!("../../emela-codegen-c/tests/programs/alias_arguments.emel"),
+    ),
     // `Std.Reactive` (experimental): what `Rootstock.Kernel.bound` returns is called as any other
     // function value, with a table that it leaves.
     (

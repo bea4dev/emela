@@ -2040,6 +2040,18 @@ impl BodyInfer<'_> {
                     Some(program.exprs[provider].span),
                 ),
             },
+            CapId::Argument { .. } => {
+                let argument = (self.alias_arguments.keys())
+                    .filter(|&&arg| {
+                        let ty = self.exprs.get(arg);
+                        matches!(ty, Some(Ty::Cap(_, caps)) if caps.caps().any(|c| c.id == cap.id))
+                    })
+                    .min();
+                (
+                    LeakFrom::Argument,
+                    argument.map(|&arg| program.exprs[arg].span),
+                )
+            }
             CapId::SelfOf(handler) => (LeakFrom::Handler(program.defs[handler].name.clone()), None),
             CapId::Rigid { binder, .. } => (
                 LeakFrom::Call(self.receiving_callee(binder)),
@@ -2100,6 +2112,7 @@ impl BodyInfer<'_> {
     pub(super) fn check_leaks(&mut self) {
         self.check_task_items();
         self.check_with_values();
+        self.check_argument_values();
         for (cap, span) in self.ctx.take_escapes() {
             self.push_leak(&cap, span);
         }
@@ -2240,6 +2253,35 @@ impl BodyInfer<'_> {
         ["Tasks", "Spawn"]
             .iter()
             .any(|name| self.program.std_def("Task", name) == Some(effect))
+    }
+
+    /// What a call returns, and its errors, cannot have the capability of an effect alias that is
+    /// an argument of it ([`CapId::Argument`]).
+    fn check_argument_values(&mut self) {
+        let calls: FxHashSet<ExprId> = self.alias_arguments.values().copied().collect();
+        let mut calls: Vec<ExprId> = calls.into_iter().collect();
+        calls.sort();
+        for call in calls {
+            let mut found = Vec::new();
+            if let Some(ty) = self.exprs.get(call).cloned() {
+                caps_of(&self.ctx.resolve(&ty), &mut found);
+            }
+            for rows in [&self.expr_rows, &self.expr_effects] {
+                if let Some(row) = rows.get(call).cloned() {
+                    let row = self.ctx.resolve_row(&row);
+                    for a in row.tags().flat_map(|t| &t.args) {
+                        caps_of(a, &mut found);
+                    }
+                }
+            }
+            for e in found {
+                if let RowElem::Cap(c) = e
+                    && matches!(c.id, CapId::Argument { call: of, .. } if of == call)
+                {
+                    self.push_leak(&c, Some(self.program.exprs[call].span));
+                }
+            }
+        }
     }
 
     /// The value of a `with` body cannot have a capability that the `with` made, nor the name of

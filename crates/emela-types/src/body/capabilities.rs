@@ -15,9 +15,24 @@ use crate::ty::{CapElem, CapId, Row, RowElem, Tag, Ty};
 /// Capability sets (`[type.rules]`).
 impl BodyInfer<'_> {
     /// The capability set of `use E` written as the expression `expr`. An effect alias (and
-    /// `(use E).op`) is the effect itself, resolved at the call. A value of `use E` (W4401) is a
-    /// capability of the name E ([`Self::anchor_name`]).
+    /// `(use E).op`) is the effect itself, resolved at the call. As an argument of a call, an
+    /// effect alias is a capability that ends with the call ([`CapId::Argument`]). A value of
+    /// `use E` (W4401) is a capability of the name E ([`Self::anchor_name`]).
     pub(super) fn use_caps(&mut self, expr: ExprId, tag: &Tag) -> Row {
+        if let Some(&call) = self.alias_arguments.get(&expr) {
+            let name = match self.program.alias_uses.get(expr).copied().flatten() {
+                Some(local) => self.program.locals[local].name.clone(),
+                None => self.program.defs[tag.def].name.clone(),
+            };
+            return Row::from_elems([RowElem::Cap(CapElem {
+                id: CapId::Argument {
+                    call,
+                    effect: tag.def,
+                },
+                name,
+                tag: tag.clone(),
+            })]);
+        }
         if self.program.alias_uses.get(expr).is_some() {
             return Row::of_tag(tag.clone());
         }

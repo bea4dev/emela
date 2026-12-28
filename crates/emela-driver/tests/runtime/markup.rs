@@ -186,6 +186,23 @@ fn main() {
     assert_eq!(stdout, "a:5432\nb:1\nc:5432 tls\nd:2 tls\n1 3\nhey\nho\n");
 }
 
+/// A fn that calls itself may leave out a parameter with a default value too.
+#[test]
+fn a_recursive_call_fills_missing_arguments() {
+    let main = "fn sum(n: Int, step: Int = 1) -> Int {
+  if n <= 0 { 0 } else { n + sum(n - step) }
+}
+
+fn main() {
+  _ = dbg(sum(4))
+}
+";
+    assert_eq!(
+        check_codes(&[("app/src/main.emel", main)]),
+        Vec::<String>::new()
+    );
+}
+
 /// A default value only on a top-level fn (E2190); it sees the names of the module, not the
 /// other parameters (E2101), and uses no effect (E4301).
 #[test]
@@ -275,6 +292,66 @@ fn main() {
         "import Std.Queue.{Queue}\n\nfn main() {\n  with Queue[Int](capacity: 4) {\n    q <- Queue[Int]\n    x = q\n    ()\n  }\n}\n",
     )]);
     assert!(codes.iter().any(|c| c == "E4404"), "{codes:?}");
+}
+
+/// What an effect alias is as an argument ends with the call: nothing that the call returns can have
+/// it (E4405), or it would reach the handler after its `with`. What keeps its arguments takes no
+/// alias (E4404).
+#[test]
+fn an_effect_alias_as_an_argument_ends_with_the_call() {
+    let codes = |body: &str| {
+        let src = format!(
+            "\
+import Std.State.{{State}}
+
+effect Logger {{
+  fn info(msg: String) -> ()
+}}
+
+handler Quiet: Logger {{
+  fn info(_) {{ () }}
+}}
+
+handler Wrap(log: use Logger): Logger {{
+  init(log: use Logger) {{ Self(log:) }}
+  fn info(msg) {{ self.log.info(msg) }}
+}}
+
+type Box(log: use Logger, n: Int)
+
+fn hold(log: use Logger) {{ || log.info(\"late\") }}
+
+fn same[A](x: A) -> A {{ x }}
+
+fn into[A](x: A, keep: use State[Option[A]]) -> () {{ keep.set(Some(x)) }}
+
+fn main() {{
+  with keep = State(None), Quiet {{
+    log <- Logger
+{body}
+    ()
+  }}
+}}
+"
+        );
+        check_codes(&[("app/src/main.emel", &src)])
+    };
+    for leaks in [
+        "    _ = hold(log)",
+        "    k = hold(log)\n    k()",
+        "    _ = Box(log:, n: 1)",
+        "    _ = [same(log)]",
+        "    into(log, keep)",
+    ] {
+        assert!(codes(leaks).contains(&"E4405".to_owned()), "{leaks}");
+    }
+    for keeps in [
+        "    with w = Wrap(log) { w.info(\"x\") }",
+        "    _ = log |> hold()",
+        "    y = log",
+    ] {
+        assert!(codes(keeps).contains(&"E4404".to_owned()), "{keeps}");
+    }
 }
 
 /// `scoped with` needs statements after it (E1511), and `use` alone in a set stands in the result

@@ -603,6 +603,10 @@ pub enum CapId {
     /// It is the effect itself in R. Outside its provider it would leave the provider, so it is
     /// told apart from the plain name of the effect ([`RowElem::Tag`]) in capability sets.
     Named { provider: ExprId, effect: DefId },
+    /// The handler that provides `effect` by name, for as long as the call `call` that an effect
+    /// alias is an argument of (experimental). R has the effect instead, and what the call returns
+    /// cannot have it, so nothing reaches the handler after its `with`.
+    Argument { call: ExprId, effect: DefId },
     /// `self` in an operation body or the release of the handler `handler` (`[effect.handler]`).
     SelfOf(DefId),
     /// The unknown set that a closure receives for the `index`-th quantified capability set of
@@ -849,6 +853,7 @@ fn cap_order(id: CapId) -> u32 {
             .wrapping_mul(8)
             .wrapping_add(item),
         CapId::Named { provider, .. } => provider.into_raw().into_u32(),
+        CapId::Argument { call, .. } => call.into_raw().into_u32(),
         CapId::SelfOf(def) => def.into_raw().into_u32(),
         CapId::Rigid { binder, index } => binder.into_raw().into_u32().wrapping_add(index),
         CapId::Quant(i) | CapId::Skolem(i) => i,

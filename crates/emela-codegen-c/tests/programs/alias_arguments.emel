@@ -1,0 +1,53 @@
+# An effect alias as an argument of a call: the handler that provides the effect by name, for that call
+# (experimental, calyx-reloaded).
+
+effect Logger {
+  fn info(msg: String) -> ()
+}
+
+handler Tagged(tag: String): Logger {
+  init(tag: String) { Self(tag:) }
+
+  fn info(msg) {
+    _ = dbg("#{self.tag}: #{msg}")
+    ()
+  }
+}
+
+fn say(log: use Logger, n: Int) -> Int {
+  log.info("say #{n}")
+  n + 1
+}
+
+fn two(a: use Logger, b: use Logger) -> () {
+  a.info("two a")
+  b.info("two b")
+}
+
+fn nested(log: use Logger) -> () uses { Io } {
+  with Tagged(tag: "inner") {
+    log.info("still outer")
+  }
+}
+
+fn good() -> Int uses { Logger, Io } {
+  log <- Logger
+  two(log, log)
+  nested(log)
+  later = || say(log, 10)
+  n = say(log, n: 1) + (3 |> say2(log))
+  List.map([1, 2], |i| say(log:, n: i))
+    |> List.length
+    |> plus(n + later())
+}
+
+fn say2(n: Int, log: use Logger) -> Int { say(log, n) }
+
+fn main() {
+  with Tagged(tag: "a") {
+    _ = dbg(good())
+    ()
+  }
+}
+
+fn plus(a: Int, b: Int) -> Int { a + b }

@@ -25,7 +25,8 @@ pub(crate) type ScopeId = u32;
 pub(crate) struct Scopes {
     /// The parent of each scope; the root has none.
     parents: Vec<Option<ScopeId>>,
-    /// The expression that opens each scope: a `with`, a closure, or the body of a local fn.
+    /// The expression that opens each scope: a `with`, a closure, the body of a local fn, or a call
+    /// with an effect alias as an argument.
     by_owner: FxHashMap<ExprId, ScopeId>,
     current: ScopeId,
     ty_vars: Vec<ScopeId>,
@@ -185,6 +186,7 @@ impl Scopes {
         let owner = match cap.id {
             CapId::Item { with, .. } => with,
             CapId::Named { provider, .. } => provider,
+            CapId::Argument { call, .. } => call,
             CapId::Rigid { binder, .. } => binder,
             CapId::Skolem(i) => return self.skolems.get(i as usize).copied(),
             CapId::SelfOf(_) | CapId::Quant(_) => return None,

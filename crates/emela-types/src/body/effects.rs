@@ -260,12 +260,22 @@ impl BodyInfer<'_> {
             {
                 Row::empty()
             }
-            ExprKind::Call { callee, .. } => {
+            ExprKind::Call { callee, args } => {
                 self.called.insert(*callee);
-                let mut row = self.sub_effects(expr);
-                let uses = self.callee_uses(*callee);
-                row.extend(&uses);
-                row
+                // The effects of the aliases among the arguments are in the R of those, and their
+                // capabilities end with the call.
+                let ended = self.argument_caps(expr, args);
+                if ended.is_empty() {
+                    let mut row = self.sub_effects(expr);
+                    row.extend(&self.callee_uses(*callee));
+                    row
+                } else {
+                    self.ctx.enter_scope(expr);
+                    let mut row = self.sub_effects(expr);
+                    row.extend(&self.callee_uses(*callee));
+                    self.ctx.exit_scope();
+                    self.subtract_elems(&row, &ended)
+                }
             }
             // `x |> f(a)` is `f(x, a)`. If the right side is a call, that call expression adds
             // the callee's R.
@@ -290,6 +300,24 @@ impl BodyInfer<'_> {
         };
         self.expr_effects.insert(expr, row.clone());
         row
+    }
+
+    /// The capabilities that the effect aliases among the arguments of `call` are.
+    pub(super) fn argument_caps(
+        &self,
+        call: ExprId,
+        args: &[emela_resolve::hir::Arg],
+    ) -> Vec<RowElem> {
+        let caps = args.iter().filter_map(|arg| {
+            if self.alias_arguments.get(&arg.value) != Some(&call) {
+                return None;
+            }
+            match self.exprs.get(arg.value) {
+                Some(Ty::Cap(_, caps)) => caps.caps().next().cloned().map(RowElem::Cap),
+                _ => None,
+            }
+        });
+        caps.collect()
     }
 
     fn sub_effects(&mut self, expr: ExprId) -> Row {

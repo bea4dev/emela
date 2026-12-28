@@ -1,0 +1,12 @@
+exit: 0
+--- stdout
+--- stderr
+"a: two a"
+"a: two b"
+"a: still outer"
+"a: say 1"
+"a: say 3"
+"a: say 1"
+"a: say 2"
+"a: say 10"
+19

@@ -1060,7 +1060,7 @@ impl Lower<'_, '_> {
         let callee = self.child_expr(node, 0);
         self.call_update = outer;
         let (args, spread) = match node.children().find(|c| c.kind() == ARG_LIST) {
-            Some(list) => self.arg_list(&list),
+            Some(list) => self.arg_list(&list, true),
             None => (Vec::new(), None),
         };
         match spread {
@@ -1151,8 +1151,12 @@ impl Lower<'_, '_> {
         value.unwrap_or_else(|| self.alloc_expr(ExprKind::Path(res), range))
     }
 
-    /// The arguments in an ARG_LIST, and the expression after a trailing `..`.
-    fn arg_list(&mut self, list: &SyntaxNode) -> (Vec<Arg>, Option<ExprId>) {
+    /// The arguments in an ARG_LIST, and the expression after a trailing `..`. `of_call` when they
+    /// are those of a call, where an effect alias can be written ([`Lower::alias_argument`]). An
+    /// item of a `with` or a layer, and a value made with `..`, keep their arguments, so there is
+    /// no call that the capability of the alias would end with.
+    fn arg_list(&mut self, list: &SyntaxNode, of_call: bool) -> (Vec<Arg>, Option<ExprId>) {
+        let alias = of_call && !list.children().any(|c| c.kind() == SPREAD_ARG);
         let mut args = Vec::new();
         let mut spread = None;
         for arg in list.children() {
@@ -1175,12 +1179,12 @@ impl Lower<'_, '_> {
                 // `NotFound(id:)` is short for `id: id`.
                 let (value, punned) = match arg.children().find(|c| is_expr(c.kind())) {
                     Some(e) => {
-                        self.alias_argument = e.kind() == NAME_REF;
+                        self.alias_argument = alias && e.kind() == NAME_REF;
                         let value = self.expr(&e);
                         self.alias_argument = false;
                         (value, false)
                     }
-                    None => (self.punned_value(&name, range, true), true),
+                    None => (self.punned_value(&name, range, alias), true),
                 };
                 args.push(Arg {
                     label: Some(label),
@@ -1188,7 +1192,7 @@ impl Lower<'_, '_> {
                     punned,
                 });
             } else if is_expr(arg.kind()) {
-                self.alias_argument = arg.kind() == NAME_REF;
+                self.alias_argument = alias && arg.kind() == NAME_REF;
                 let value = self.expr(&arg);
                 self.alias_argument = false;
                 args.push(Arg {
@@ -1351,7 +1355,7 @@ impl Lower<'_, '_> {
     /// E2111.
     pub(super) fn supply_args(&mut self, supply: &ast::Supply, res: Res) -> Option<SupplyArgs> {
         let list = supply.arg_list()?;
-        let (args, spread) = self.arg_list(&list);
+        let (args, spread) = self.arg_list(&list, false);
         if let Some(base) = spread {
             let range = self.r.expr(base).span.range;
             let (name, found) = match res {

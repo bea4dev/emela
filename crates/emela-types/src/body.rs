@@ -329,6 +329,8 @@ pub(crate) struct BodyInfer<'a> {
     self_caps: FxHashSet<ExprId>,
     /// Callees of calls, where a handler member may be opened inside an init.
     member_callees: FxHashSet<ExprId>,
+    /// The effect aliases that are arguments of a call, with the call ([`crate::ty::CapId::Argument`]).
+    alias_arguments: FxHashMap<ExprId, ExprId>,
     /// Variables bound to the capability a handler member item of `with` opens. Its operations
     /// add the variable to R, which the `with` removes (`[effect.with]`).
     member_bound: FxHashSet<LocalId>,
@@ -523,6 +525,7 @@ impl<'a> BodyInfer<'a> {
             narrowings: SparseMap::new(),
             self_caps: FxHashSet::default(),
             member_callees: FxHashSet::default(),
+            alias_arguments: FxHashMap::default(),
             member_bound: FxHashSet::default(),
             name_providers: Vec::new(),
             callee_uses: None,
@@ -1198,7 +1201,9 @@ impl<'a> BodyInfer<'a> {
             }
             ExprKind::Path(Res::Err) => Ty::Error,
             ExprKind::Block(block) => self.infer_block(block, e.span, expected),
-            ExprKind::Call { callee, args } => self.infer_call(expr, *callee, args, e.span),
+            ExprKind::Call { callee, args } => self.call_with_aliases(expr, args, |this| {
+                this.infer_call(expr, *callee, args, e.span)
+            }),
             ExprKind::If {
                 cond,
                 then_branch,
@@ -1553,6 +1558,37 @@ impl<'a> BodyInfer<'a> {
         }
     }
 
+    /// `infer` infers the call `call` with the arguments `args`. If one of them is an effect alias,
+    /// the call is the scope of its capability ([`crate::ty::CapId::Argument`]).
+    fn call_with_aliases(
+        &mut self,
+        call: ExprId,
+        args: &[Arg],
+        infer: impl FnOnce(&mut Self) -> Ty,
+    ) -> Ty {
+        let program = self.program;
+        let mut aliased = false;
+        for arg in args {
+            if program
+                .alias_uses
+                .get(arg.value)
+                .copied()
+                .flatten()
+                .is_some()
+            {
+                self.alias_arguments.insert(arg.value, call);
+                aliased = true;
+            }
+        }
+        if !aliased {
+            return infer(self);
+        }
+        self.ctx.enter_scope(call);
+        let ty = infer(self);
+        self.ctx.exit_scope();
+        ty
+    }
+
     /// Infers `x |> f(a)` as `f(x, a)` and `x |> f` as `f(x)` (spec 6.7). The reordered arguments
     /// (including the left side) are recorded on the pipe expression `expr`. The callee is the
     /// right side's callee if it is a call, otherwise the right side itself.
@@ -1565,8 +1601,8 @@ impl<'a> BodyInfer<'a> {
         };
         let ty = match &program.exprs[rhs].kind {
             ExprKind::Call { callee, args } => {
-                let args: Vec<Arg> = std::iter::once(piped).chain(args.iter().cloned()).collect();
-                self.infer_call(expr, *callee, &args, span)
+                let all: Vec<Arg> = std::iter::once(piped).chain(args.iter().cloned()).collect();
+                self.call_with_aliases(rhs, args, |this| this.infer_call(expr, *callee, &all, span))
             }
             _ => self.infer_call(expr, rhs, &[piped], span),
         };
