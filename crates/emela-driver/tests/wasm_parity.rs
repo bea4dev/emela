@@ -1733,6 +1733,10 @@ fn main() {
         include_str!("../../emela-codegen-c/tests/programs/hidden_capability_sets.emel"),
     ),
     (
+        "recursive_set_params",
+        include_str!("../../emela-codegen-c/tests/programs/recursive_set_params.emel"),
+    ),
+    (
         "two_set_params",
         include_str!("../../emela-codegen-c/tests/programs/two_set_params.emel"),
     ),
