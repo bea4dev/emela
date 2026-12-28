@@ -71,6 +71,18 @@ impl Diagnostic {
                     .with_note("the modules under `Rootstock` are only for the standard library")
                     .at(location);
             }
+            // Experimental (`reactive`): it exists for the modules that enable the feature.
+            DiagnosticKind::UndefinedModule { name } if name.segments() == ["Std", "Reactive"] => {
+                let feature = emela_resolve::REACTIVE;
+                return Diagnostic::error(format!("undefined module `{name}`"))
+                    .with_code(code::UNDEFINED_MODULE)
+                    .from_experimental_feature(feature)
+                    .with_help(format!(
+                        "enable it with `{feature} = true` in the `[experimental]` of `Pome.toml`, \
+                         or with `--experimental-{feature}`"
+                    ))
+                    .at(location);
+            }
             DiagnosticKind::UndefinedModule { name } => {
                 (code::UNDEFINED_MODULE, format!("undefined module `{name}`"))
             }

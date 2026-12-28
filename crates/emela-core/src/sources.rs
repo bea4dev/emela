@@ -94,6 +94,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("Std.Seq", include_str!("../lib/std/seq.emel")),
     ("Std.Exit", include_str!("../lib/std/exit.emel")),
     ("Std.Task", include_str!("../lib/std/task.emel")),
+    ("Std.Reactive", include_str!("../lib/std/reactive.emel")),
 ];
 
 /// Bundled host files as (path relative to `lib/`, contents) pairs. These are the files that
@@ -248,6 +249,8 @@ mod tests {
         ("Rootstock.Kernel", "interruption"),
         ("Rootstock.Kernel", "is_interruption"),
         ("Rootstock.Kernel", "recast"),
+        ("Rootstock.Kernel", "bound"),
+        ("Rootstock.Kernel", "bound_task"),
         ("Rootstock.Kernel", "add_note"),
         ("Rootstock.Kernel", "marks"),
         ("Rootstock.Kernel", "when_done"),

@@ -76,6 +76,8 @@ pub(super) enum FiberFn {
     Capture,
     Interruption,
     Recast,
+    /// `Rootstock.Kernel.bound` and `bound_task`: a function with the table of here.
+    Bound,
 }
 
 /// The operations of [`KernelOp`] that need nothing from the types.
@@ -124,6 +126,7 @@ impl FiberFn {
             ("Rootstock.Kernel", "capture") => FiberFn::Capture,
             ("Rootstock.Kernel", "interruption") => FiberFn::Interruption,
             ("Rootstock.Kernel", "recast") => FiberFn::Recast,
+            ("Rootstock.Kernel", "bound" | "bound_task") => FiberFn::Bound,
             ("Rootstock.Kernel", name) if let Some(op) = kernel_op(name) => {
                 FiberFn::Kernel(FiberOp::Kernel(op))
             }
@@ -232,7 +235,7 @@ impl StartCall {
 }
 
 /// What is needed to lower the operations of `Rootstock.Kernel` whose last
-/// arguments are functions that the runtime calls. If the R of such a function needs a table, it is
+/// arguments are functions that the runtime calls, or that they return (`bound`). If the R of such a function needs a table, it is
 /// wrapped in a parameterless function that calls it with the current table (the runtime calls it
 /// with no arguments).
 pub(super) struct RuntimeCall {
@@ -246,7 +249,10 @@ struct FnArg {
     call: Call,
     /// The current evidence table to pass to it; `None` if it needs none.
     ev: Option<Expr>,
-    /// Its parameters (only `when_done` calls a function with one), and its type wrapped in a function
+    /// The type says that it may wait, and what calls it cannot (`bound`): the call in the wrapping
+    /// function is then a call in place (`lower/place.rs`).
+    in_place: bool,
+    /// Its parameters (only `when_done` and `bound` have a function with one), and its type wrapped in a function
     /// without the evidence table.
     params: Vec<Local>,
     wrapped_ty: TypeId,
@@ -261,18 +267,20 @@ impl RuntimeCall {
         let mut lets = Vec::new();
         let first = args.len() - self.fns.len();
         for (arg, f) in args[first..].iter_mut().zip(self.fns) {
-            let Some(ev) = f.ev else { continue };
+            if f.ev.is_none() && !f.in_place {
+                continue;
+            }
             let args = f.params.iter().copied().map(Expr::Var);
             let wrapped = Expr::Lambda {
                 params: f.params.clone(),
                 ty: f.wrapped_ty,
                 body: Box::new(Expr::Call {
                     callee: Callee::Indirect(Box::new(Expr::Var(f.f))),
-                    args: args.chain([ev]).collect(),
+                    args: args.chain(f.ev).collect(),
                     fails: f.call.fails,
                     suspends: f.call.suspends,
                 }),
-                suspends: f.call.suspends,
+                suspends: f.call.suspends && !f.in_place,
             };
             lets.push((f.f, std::mem::replace(arg, wrapped)));
         }
@@ -335,7 +343,7 @@ impl Lowerer<'_> {
             FiberFn::Kernel(op) if fn_ty.params.iter().all(|t| !matches!(t, Ty::Fn(_))) => {
                 simple(op)
             }
-            FiberFn::Kernel(_) | FiberFn::Capture => {
+            FiberFn::Kernel(_) | FiberFn::Capture | FiberFn::Bound => {
                 let mut fns = Vec::new();
                 for ty in &fn_ty.params {
                     let Ty::Fn(f) = ty else { continue };
@@ -346,12 +354,17 @@ impl Lowerer<'_> {
                     let ev = self.ty_takes_ev(ty).then(|| self.ev_arg());
                     let tys: Vec<TypeId> = f.params.iter().map(|t| self.ty(t)).collect();
                     let params = tys.iter().map(|&t| self.module.local("x", t)).collect();
-                    let wrapped_ty = self.wrapped_ty(ty, tys, call);
+                    let in_place = matches!(which, FiberFn::Bound)
+                        && call.suspends
+                        && !self.ty_suspends(&fn_ty.ret);
+                    let suspends = call.suspends && !in_place;
+                    let wrapped_ty = self.wrapped_ty(ty, tys, Call { suspends, ..call });
                     let ir_ty = self.ty(ty);
                     let f = self.module.local("f", ir_ty);
                     fns.push(FnArg {
                         call,
                         ev,
+                        in_place,
                         params,
                         wrapped_ty,
                         f,
@@ -359,6 +372,11 @@ impl Lowerer<'_> {
                 }
                 let op = match (which, fns.first(), self.ret_enum(&fn_ty)) {
                     (FiberFn::Kernel(op), ..) => op,
+                    // The wrapped function is the result.
+                    (FiberFn::Bound, ..) => {
+                        let ty = self.ty(&fn_ty.ret);
+                        FiberOp::Kernel(KernelOp::Recast { ty })
+                    }
                     (FiberFn::Capture, Some(f), Some(exit)) => FiberOp::Kernel(KernelOp::Capture {
                         exit,
                         suspends: f.call.suspends,

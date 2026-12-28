@@ -68,11 +68,10 @@ pub const FEATURES: &[Feature] = &[
         summary: "Stable in 0.30: the unsigned integer types `UInt8`, `UInt` and `UInt64`",
     },
     Feature {
-        name: emela_resolve::KERNEL,
+        name: emela_resolve::REACTIVE,
         since: "0.30.0",
         stage: Stage::Experimental,
-        summary: "`import Rootstock.Kernel`: places that can be written, and the change of a type \
-                  that nothing checks, for a library that is a run time of its own",
+        summary: "`Std.Reactive`: states that computations follow",
     },
     Feature {
         name: emela_syntax::ENSURE,

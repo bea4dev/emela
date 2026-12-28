@@ -1,0 +1,41 @@
+---
+source: crates/emela-driver/tests/check/diagnostics/reactive.rs
+expression: "rendered(\"\", \"()\")"
+---
+error[E2004]: undefined module `Std.Reactive`
+   ╭─[ src/main.emel:1:8 ]
+   │
+ 1 │ import Std.Reactive
+   │        ──────┬─────  
+   │              ╰─────── 
+───╯
+   = note: experimental feature `reactive`
+   = help: enable it with `reactive = true` in the `[experimental]` of `Pome.toml`, or with `--experimental-reactive`
+
+error[E2004]: undefined module `Std.Reactive`
+   ╭─[ src/main.emel:2:8 ]
+   │
+ 2 │ import Std.Reactive.{Writable}
+   │        ──────┬─────  
+   │              ╰─────── 
+───╯
+   = note: experimental feature `reactive`
+   = help: enable it with `reactive = true` in the `[experimental]` of `Pome.toml`, or with `--experimental-reactive`
+
+error[E2101]: cannot find module or trait `Reactive` in this scope
+   ╭─[ src/main.emel:5:3 ]
+   │
+ 5 │   Reactive.run(|scope| {
+   │   ────┬───  
+   │       ╰───── 
+───╯
+
+error[E2101]: cannot find handler, layer or label `Writable` in this scope
+   ╭─[ src/main.emel:6:14 ]
+   │
+ 6 │     with a = Writable(scope, 0) {
+   │              ────┬───  
+   │                  ╰───── 
+───╯
+
+4 errors

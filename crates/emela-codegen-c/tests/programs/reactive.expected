@@ -1,0 +1,55 @@
+exit: 0
+--- stdout
+sum 11!
+half 0!
+chosen 1!
+inside 10?
+a = 2, b = 20?
+sum 22 (1)!
+half 1 (1)!
+chosen 2 (1)!
+inside 20 (1)?
+a = 3?
+sum 23 (2)!
+chosen 3 (2)!
+on = False?
+chosen 20 (3)!
+a = 4?
+sum 24 (3)!
+half 2 (2)!
+seven?
+the end?
+b = 30?
+sum 34 (4)!
+chosen 30 (4)!
+reply none?
+a = 5?
+sum 35 (5)!
+reply reply 5 (1)?
+a = 6?
+sum 36 (6)!
+half 3 (3)!
+reply none (2)?
+all?
+sum 8 (7)!
+half 4 (4)!
+chosen 8 (5)!
+reply reply 8 (3)?
+part True?
+awake?
+off?
+chosen 0 (6)!
+part ends?
+part False?
+on?
+chosen 8 (7)!
+part True?
+off?
+chosen 0 (8)!
+part ends?
+part False?
+a 1?
+defect: Reactive: `turn` cannot keep anything in a scope from outside of it?
+ended?
+bad?
+--- stderr

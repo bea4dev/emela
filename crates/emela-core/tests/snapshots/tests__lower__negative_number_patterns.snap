@@ -436,6 +436,62 @@ enum Std.Exit.Exit[A, B] {
 external enum Std.Task.Task[A] {
 }
 
+enum Std.Reactive.Key {
+  Key(n: Int)
+}
+
+enum Std.Reactive.EventTicket {
+  EventTicket(n: Int)
+}
+
+enum Std.Reactive.Source {
+  Source(id: Int, readers: cell Std.Map.Map[Int, Std.Reactive.Follower])
+}
+
+enum Std.Reactive.Follower {
+  Follower(id: Int, again: fn(Std.Reactive.Follower) -> () ev, reads: cell List[Std.Reactive.Source], mood: cell Int)
+}
+
+enum Std.Reactive.Loop {
+  Loop(last: cell Int, computing: cell Bool, left: cell List[Std.Reactive.Source], fresh: cell List[Std.Reactive.Source], latest: cell Int, turning: cell Bool, queue: cell List[Std.Reactive.Follower], news: cell List[Std.Reactive.Follower], heard: cell Std.Map.Map[Int, fn(()) -> () ev], tasks: Rootstock.Scheduler.Scope, owner: Rootstock.Scheduler.Owner)
+}
+
+enum Std.Reactive.Scope {
+  Scope(l: Std.Reactive.Loop, ends: cell List[Std.Reactive.End])
+}
+
+enum Std.Reactive.End {
+  Stops(Std.Reactive.Follower)
+  Hushes(Int)
+  Within(Std.Reactive.Scope)
+  Calls(fn(()) -> () ev)
+  Closes(Rootstock.Runtime.Queue[()])
+}
+
+enum Std.Reactive.Turning {
+  Turning(l: Std.Reactive.Loop, before: Bool)
+}
+
+enum Std.Reactive.Ending {
+  Ending(scope: Std.Reactive.Scope)
+}
+
+enum Std.Reactive.Reads {
+  Reads(sources: List[Std.Reactive.Source])
+}
+
+enum Std.Reactive.Held[A] {
+  Held(l: Std.Reactive.Loop, source: Std.Reactive.Source, at: cell A)
+}
+
+enum Std.Reactive.Writable[A] {
+  Writable(held: Std.Reactive.Held[A])
+}
+
+enum Std.Reactive.Readable[A] {
+  Readable(held: Std.Reactive.Held[A])
+}
+
 export fn main() -> Int {
   let _%0: Int = @dbg[Int](int((-[Int] 1)))
   let _%1: Int = @dbg[Int](long((-[Int64] 5i64)))

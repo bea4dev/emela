@@ -76,6 +76,19 @@ pub type Value
 @intrinsic
 pub fn recast[A, B](value: A) -> B
 
+## `f` with the handlers of here, wherever it is called, for a library that keeps functions and calls
+## them later. The caller has what `f` uses, so nothing is missing then. If `f` waits, it is run in
+## place (`[dyn.suspend]`).
+@intrinsic
+pub fn bound[A, R](f: fn(A) -> () fails {} uses { R }) -> (fn(A) -> () fails {} uses {}) uses { R }
+
+## The same for a function that can wait, and fail. It is called where that is allowed.
+@intrinsic
+pub fn bound_task[A, B, E, R](f: fn(A) -> B fails E uses { Async, R }) -> (fn(A) -> B
+  fails E
+  uses { Async })
+  uses { R }
+
 ## Adds the line `note` to what `cause` shows.
 @intrinsic
 pub fn add_note[E](cause: Cause[E], note: String) -> ()

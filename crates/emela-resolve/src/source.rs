@@ -221,17 +221,16 @@ impl ModuleMap {
             .filter(|&id| self.is_core(id) && self.can_see(importer, id))
     }
 
-    /// Whether `module` exists for `importer`, as far as the modules under `Rootstock` go: only
-    /// the bundled core and std see those, and `Rootstock.Kernel` the modules that enable the
-    /// experimental feature `kernel` too (`[module.resolution]`). What a dependency does with it is
-    /// as little checked as an `@external`, so the project has to allow that one as well. The other
-    /// rules of visibility are in [`ModuleMap::lookup_from`].
+    /// Whether `module` exists for `importer`, as far as the bundled modules go: only the bundled core
+    /// and std see those under `Rootstock` (`[module.resolution]`), and only the modules that enable
+    /// the experimental feature `reactive` see `Std.Reactive`. The other rules of visibility are in
+    /// [`ModuleMap::lookup_from`].
     pub fn can_see(&self, importer: ModuleId, module: ModuleId) -> bool {
-        !self.is_rootstock(module)
-            || self.is_core(importer)
-            || self.modules[module].name.to_string() == "Rootstock.Kernel"
-                && self.has_feature(importer, crate::KERNEL)
-                && self.package_of(importer).is_none_or(|p| p.external_allowed)
+        self.is_core(importer)
+            || !self.is_rootstock(module)
+                && (!self.is_core(module)
+                    || self.modules[module].name.segments() != ["Std", "Reactive"]
+                    || self.has_feature(importer, crate::REACTIVE))
     }
 
     /// Whether a module is a bundled one under `Rootstock` (`[lib.layers]`).
@@ -789,22 +788,15 @@ mod tests {
             assert_eq!(map.lookup_from(other, &name), None);
         }
 
-        // With the feature `kernel`, one of them. A dependency has to be allowed too.
-        let (kernel, _) = map.add_core(
-            ModuleName::parse("Rootstock.Kernel"),
-            PathBuf::from("/somewhere/else/kernel"),
-        );
-        let its_name = ModuleName::parse("Rootstock.Kernel");
+        // `Std.Reactive` is there with its feature.
+        let its_name = ModuleName::parse("Std.Reactive");
+        let (reactive, _) =
+            map.add_core(its_name.clone(), PathBuf::from("/somewhere/else/reactive"));
         assert_eq!(map.lookup_from(main, &its_name), None);
-        for other in [main, router] {
-            map.set_features(other, [crate::KERNEL]);
-            assert_eq!(map.lookup_from(other, &name), None);
-        }
-        assert_eq!(map.lookup_from(main, &its_name), Some(kernel));
+        map.set_features(main, [crate::REACTIVE]);
+        assert_eq!(map.lookup_from(main, &its_name), Some(reactive));
+        assert_eq!(map.lookup_from(main, &name), None);
         assert_eq!(map.lookup_from(router, &its_name), None);
-        let package = map.package_of[&router];
-        map.allow_external(package);
-        assert_eq!(map.lookup_from(router, &its_name), Some(kernel));
     }
 
     #[test]

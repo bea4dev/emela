@@ -1,0 +1,189 @@
+# experimental: reactive
+
+# `Std.Reactive`: what follows which state, in which order, until when, and with which handlers.
+
+import Std.Cause
+import Std.Clock.{Clock, TestClock}
+import Std.Console.{Console, SystemConsole}
+import Std.Exit
+import Std.Exit.{Failure, Success}
+import Std.Instant
+import Std.Reactive
+import Std.Reactive.{EventTicket, ReadState, Reactive, Readable, Scope, Writable, WriteState}
+import Std.State.{State}
+
+effect Voice {
+  fn say(what: String) -> ()
+}
+
+handler Loud(mark: String): Voice {
+  init(mark: String) { Self(mark:) }
+
+  fn say(what) {
+    console <- Console
+    console.print_line("#{what}#{self.mark}")
+  }
+}
+
+## Says what `f` gives, now and each time that it changes.
+fn show[A: Show, Q: Immediate](scope: Scope, name: String, f: fn() -> A fails {} uses { Q }) -> ()
+  uses { Voice, Q } {
+  voice <- Voice
+  (value, reads) = Reactive.compute(scope, f)
+  voice.say("#{name} #{value}")
+  Reactive.follow(scope, reads, f, 1, |n, value| {
+    voice <- Voice
+    voice.say("#{name} #{value} (#{n})")
+    n + 1
+  })
+}
+
+fn step[R: Immediate](
+  scope: Scope,
+  name: String,
+  f: fn(EventTicket) -> () fails {} uses { R },
+) -> ()
+  uses { Reactive, Voice, R } {
+  voice <- Voice
+  voice.say(name)
+  Reactive.turn(scope, f)
+  Reactive.settle(scope)
+}
+
+error Bad
+
+## A computation that keeps others: they end each time that it runs again. What it shows can start
+## tasks that wait.
+fn parts(scope: Scope, on: use ReadState[Bool] + WriteState[Bool]) -> ()
+  uses { Clock, Reactive, Voice } {
+  inside = Reactive.inner(scope)
+  show_part = |on: Bool| {
+    voice <- Voice
+    Reactive.end(inside)
+    voice.say("part #{on}")
+    if on {
+      Reactive.on_end(inside, || {
+        voice <- Voice
+        voice.say("part ends")
+      })
+      Reactive.spawn(inside, || {
+        clock <- Clock
+        voice <- Voice
+        clock.sleep(50)
+        voice.say("awake")
+        Reactive.rest(inside)
+        voice.say("never")
+      })
+    }
+  }
+  (now, reads) = Reactive.compute(scope, || on.get())
+  Reactive.follow(scope, reads, || on.get(), (), |_, on| show_part(on))
+  show_part(now)
+  clock <- Clock
+  clock.sleep(100)
+  step(scope, "off", |t| on.set(t, False))
+  step(scope, "on", |t| on.set(t, True))
+  clock.sleep(20)
+  # It is gone before it wakes.
+  step(scope, "off", |t| on.set(t, False))
+  clock.sleep(100)
+}
+
+fn main() {
+  start = Instant.from_unix_milliseconds(Int64.from_int(0))
+  with SystemConsole, State(start), TestClock, Loud("?") {
+    Reactive.run(|scope| {
+      with a = Writable(scope, 1), b = Writable(scope, 10), on = Writable(scope, True) {
+        double = Reactive.memo(scope, || a.get() / 2)
+        with half = Readable(double), Loud("!") {
+          show(scope, "sum", || a.get() + b.get())
+          show(scope, "half", || half.get())
+          show(scope, "chosen", || if on.get() { a.get() } else { b.get() })
+        }
+        inside = Reactive.inner(scope)
+        show(inside, "inside", || b.get())
+        Reactive.on_end(inside, || {
+          voice <- Voice
+          voice.say("the end")
+        })
+        Reactive.listen(inside, 7, || {
+          voice <- Voice
+          voice.say("seven")
+        })
+        step(scope, "a = 2, b = 20", |t| {
+          a.set(t, 2)
+          b.set(t, 20)
+        })
+        step(scope, "a = 3", |t| a.set(t, 3))
+        step(scope, "on = False", |t| on.set(t, False))
+        step(scope, "a = 4", |t| a.set(t, 4))
+        Reactive.happened(scope, 7)
+        Reactive.end(inside)
+        Reactive.happened(scope, 7)
+        step(scope, "b = 30", |t| b.update(t, |b| b + 10))
+        reply = Reactive.fetched(scope, || a.get(), |key| {
+          clock <- Clock
+          clock.sleep(30)
+          "reply #{key}"
+        })
+        with reply = Readable(reply) { show(scope, "reply", || reply.get() |> Option.or("none")) }
+        clock <- Clock
+        clock.sleep(10)
+        step(scope, "a = 5", |t| a.set(t, 5))
+        clock.sleep(200)
+        step(scope, "a = 6", |t| a.set(t, 6))
+        # Several in one go: each computation runs once, those made first before the others.
+        step(scope, "all", |t| {
+          b.set(t, 0)
+          a.set(t, 8)
+          on.set(t, True)
+        })
+        clock.sleep(200)
+        parts(scope, on)
+      }
+    })
+    # A computation that has the ticket of a turn does not stay after it.
+    Reactive.run(|scope| {
+      with a = Writable(scope, 0) {
+        Reactive.turn(scope, |t| {
+          Reactive.within(scope, |inside| {
+            _ = Reactive.memo(inside, || {
+              a.set(t, a.get() + 1)
+              a.get()
+            })
+          })
+        })
+        Reactive.settle(scope)
+        voice <- Voice
+        voice.say("a #{a.get()}")
+        kept = Exit.attempt(|| {
+          Reactive.turn(scope, |t| {
+            _ = Reactive.memo(scope, || {
+              a.set(t, 1)
+              a.get()
+            })
+          })
+        })
+        kept match {
+          Success(_)     -> voice.say("kept")
+          Failure(cause) -> voice.say(Cause.to_string(cause))
+        }
+      }
+    })
+    # A scope ends with `run`, also by a failure.
+    {
+      Reactive.run(|scope| {
+        Reactive.on_end(scope, || {
+          voice <- Voice
+          voice.say("ended")
+        })
+        fail Bad
+      })
+    } escape {
+      Bad -> {
+        voice <- Voice
+        voice.say("bad")
+      }
+    }
+  }
+}

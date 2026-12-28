@@ -1,0 +1,25 @@
+---
+source: crates/emela-driver/tests/check/diagnostics/reactive.rs
+expression: "rendered(ENABLED, \"|| a.get()\")"
+---
+warning[W3001]: the value of type `fn() -> Int uses { a }` returned by `main` is discarded
+   ╭─[ src/main.emel:4:4 ]
+   │
+ 4 │ fn main() {
+   │    ──┬─  
+   │      ╰─── 
+───╯
+   = help: return `()`, or return an `ExitCode` to choose the exit code
+
+error[E4405]: capability `a` leaves the `with` that made it
+   ╭─[ src/main.emel:7:7 ]
+   │
+ 6 │     with a = Writable(scope, 0) {
+   │              ────┬───  
+   │                  ╰───── made here; it ends with this `with`
+ 7 │       || a.get()
+   │       ─────┬────  
+   │            ╰────── 
+───╯
+
+1 error, 1 warning

@@ -1,0 +1,55 @@
+---
+source: crates/emela-driver/tests/check/diagnostics/reactive.rs
+expression: out
+---
+---- _ = Reactive.memo(scope, || a.set(1))
+error[E3101]: wrong number of arguments: `set` takes 2, found 1
+   ╭─[ src/main.emel:7:35 ]
+   │
+ 7 │       _ = Reactive.memo(scope, || a.set(1))
+   │                                   ────┬───  
+   │                                       ╰───── 
+───╯
+
+error[E3001]: type mismatch: expected `EventTicket`, found `Int`
+   ╭─[ src/main.emel:7:41 ]
+   │
+ 7 │       _ = Reactive.memo(scope, || a.set(1))
+   │                                         ┬  
+   │                                         ╰── 
+───╯
+
+2 errors
+
+---- _ = Reactive.memo(scope, || Reactive.run(|own| Reactive.turn(own, |t| a.set(t, 1))))
+error[E4302]: effect `Async` may suspend, but `R` of `memo` must be `Immediate`
+   ╭─[ src/main.emel:7:11 ]
+   │
+ 7 │       _ = Reactive.memo(scope, || Reactive.run(|own| Reactive.turn(own, |t| a.set(t, 1))))
+   │           ──────┬──────  
+   │                 ╰──────── 
+───╯
+
+1 error
+
+---- t = Reactive.turn(scope, |t| t)
+      _ = Reactive.memo(scope, || a.set(t, 1))
+error[E4405]: capability `t` leaves the `Reactive.turn` that made it
+    ╭─[ src/main.emel:4:11 ]
+    │
+  4 │ ╭─▶ fn main() {
+    ┆ ┆   
+ 11 │ ├─▶ }
+    │ │       
+    │ ╰─────── 
+    │
+    ├─[ src/main.emel:4:11 ]
+    │
+  7 │       t = Reactive.turn(scope, |t| t)
+    │                                ──┬──  
+    │                                  ╰──── made for this function by `Reactive.turn`
+────╯
+
+1 error
+
+---- _ = Reactive.turn(scope, |t| Reactive.memo(scope, || a.set(t, 1)))

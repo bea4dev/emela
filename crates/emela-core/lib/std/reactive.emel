@@ -1,0 +1,597 @@
+# States that computations follow, experimental (`reactive`).
+#
+# A computation that reads a state runs again when that state is written. What reads what is not
+# declared: it is what the computation read the last time.
+#
+# This is for a library that shows something, on a screen for example. The library opens `run`, which
+# gives it a `Scope`, and keeps in scopes what has to be done when something changes:
+#
+#   Reactive.run(|scope| {
+#     with count = Writable(scope, 1) {
+#       (total, reads) = Reactive.compute(scope, || count.get() * 500)
+#       draw(total)
+#       Reactive.follow(scope, reads, || count.get() * 500, (), |_, total| draw(total))
+#       Reactive.turn(scope, |ticket| count.update(ticket, |n| n + 1))
+#       Reactive.settle(scope)
+#     }
+#   })
+#
+# The programs that use the library see the capabilities `ReadState` and `WriteState`, and get a
+# ticket from it when something happens. They have no scope, so a computation of theirs can read
+# states and cannot write them: a computation that runs again because of itself does not type-check.
+#
+# All of it runs on the fiber that calls it, except for `spawn` and `fetched`, which start a task.
+
+import Rootstock.Kernel
+import Rootstock.Kernel.{Cell, cell, read, write}
+import Rootstock.Runtime
+import Rootstock.Scheduler
+import Rootstock.Scheduler.{Owner}
+import Std.Cause
+import Std.Exit.{Failure, Success}
+import Std.Map
+import Std.Map.{Map}
+import Std.Queue.{Queue}
+import Std.Set
+import Std.Task
+
+# ---- What programs see ----
+
+## The key of the operations of `Reactive`, which only this module has.
+pub opaque type Key(n: Int)
+
+const KEY: Key = Key(n: 0)
+
+## Something follows the states here. Only `run` provides it, and tickets do not leave it.
+pub effect Reactive {
+  ## A new ticket.
+  fn event_ticket(key: Key) -> EventTicket
+}
+
+## The permission to write states, for as long as something that happened is handled (`turn`).
+pub opaque type EventTicket(n: Int) uses Reactive
+
+## Reads a state. A computation that does so follows the state.
+pub effect ReadState[S] {
+  ## The current value.
+  fn get() -> S
+}
+
+## Writes a state.
+pub effect WriteState[S] {
+  ## Sets the state to `value`.
+  fn set(ticket: EventTicket, value: S) -> ()
+  ## Applies `f` to the state.
+  fn update(ticket: EventTicket, f: fn(S) -> S) -> ()
+}
+
+handler Tracker: Reactive {
+  fn event_ticket(_) { EventTicket(n: 0) }
+}
+
+# ---- What is kept ----
+
+## A state, and the computations that read it.
+type Source(id: Int, readers: Cell[Map[Int, Follower]])
+
+## A computation, and what to do with its result, each time that one of the states it read changes.
+## The numbers are in the order in which they were made. A computation reads only states made before
+## it, so when there are some to run, there is nothing to run twice from the smallest number on.
+type Follower(
+  id: Int,
+  ## Runs it again. Its handlers are those of where it was kept.
+  again: fn(Follower) -> () fails {} uses {},
+  ## What it read, in that order.
+  reads: Cell[List[Source]],
+  mood: Cell[Int],
+)
+
+const FRESH = 0
+
+## One of its states changed, and it is in the queue.
+const STALE = 1
+
+## Its scope ended.
+const OVER = 2
+
+type Loop(
+  ## The last number given.
+  last: Cell[Int],
+  ## Whether what is read now is noted. While the states are those of the last time in the same
+  ## order, `left` gets shorter, and from the first other one on they are in `fresh`, the last first.
+  computing: Cell[Bool],
+  left: Cell[List[Source]],
+  fresh: Cell[List[Source]],
+  ## The last state read.
+  latest: Cell[Int],
+  ## Whether something that happened is handled.
+  turning: Cell[Bool],
+  ## The computations to run again, some of which may be over: those in the order of their numbers,
+  ## and those that were added since, the last first.
+  queue: Cell[List[Follower]],
+  news: Cell[List[Follower]],
+  ## What to do when a number that the host knows happens.
+  heard: Cell[Map[Int, fn(()) -> () fails {} uses {}]],
+  ## Those of `spawn`. While they wait here, they wait for what `run` made.
+  tasks: Scheduler.Scope,
+  owner: Owner,
+)
+
+fn next_id(l: Loop) -> Int {
+  id = read(l.last) + 1
+  write(l.last, id)
+  id
+}
+
+## Changes what `place` holds. Nothing else holds it when `f` gets it, so `f` can reuse it.
+fn change[A](place: Cell[A], empty: A, f: fn(A) -> A) -> () {
+  it = read(place)
+  write(place, empty)
+  write(place, f(it))
+}
+
+# ---- Scopes ----
+
+## What was kept for some part of what is shown, and ends with it.
+pub opaque type Scope(l: Loop, ends: Cell[List[End]])
+
+enum End {
+  Stops(Follower)
+  Hushes(Int)
+  Within(Scope)
+  Calls(fn(()) -> () fails {} uses {})
+  Closes(Runtime.Queue[()])
+}
+
+fn add_end(scope: Scope, end: End) -> () {
+  change(scope.ends, [], |ends| [end, ..ends])
+}
+
+## What is kept may hold a ticket, and would have it after the turn.
+fn add_kept(scope: Scope, end: End) -> () {
+  if read(scope.l.turning) {
+    panic("Reactive: `turn` cannot keep anything in a scope from outside of it")
+  }
+  add_end(scope, end)
+}
+
+## Runs `f` with a scope that ends with it. What `f` keeps runs in `settle` and `happened`.
+##
+## It uses Async, so a computation, which is Immediate, cannot open one to get a ticket.
+pub fn run[A, E, R](f: fn(Scope) -> A fails E uses { Reactive, R }) -> A
+  fails E
+  uses { Async, R } {
+  # The with of the queue is what the tasks are in, as those of a `Tasks`.
+  with Tracker, _made = Queue[()](capacity: 1) {
+    tasks = Kernel.bound_task(|tasks: Scheduler.Scope| {
+      l = Loop(
+        last: cell(0),
+        computing: cell(False),
+        left: cell([]),
+        fresh: cell([]),
+        latest: cell(0),
+        turning: cell(False),
+        queue: cell([]),
+        news: cell([]),
+        heard: cell(Map.empty()),
+        tasks:,
+        owner: Scheduler.owner("Reactive", True),
+      )
+      with ending = Ending(Scope(l:, ends: cell([]))) { f(ending.scope()) }
+    })
+    Scheduler.scope(False, None, tasks) match {
+      Success(value) -> value
+      Failure(cause) -> Cause.raise(cause)
+    }
+  }
+}
+
+effect Turned {
+  fn before() -> Bool
+}
+
+## Says whether something that happened is handled, for as long as the with.
+handler Turning(l: Loop, before: Bool): Turned {
+  init(l: Loop, now: Bool) {
+    before = read(l.turning)
+    write(l.turning, now)
+    Self(l:, before:)
+  }
+
+  fn before() { self.before }
+
+  release { write(self.l.turning, self.before) }
+}
+
+effect Ended {
+  fn scope() -> Scope
+}
+
+handler Ending(scope: Scope): Ended {
+  init(scope: Scope) { Self(scope:) }
+
+  fn scope() { self.scope }
+
+  release { end(self.scope) }
+}
+
+## Runs `f` with a scope that ends with it.
+pub fn within[A, E, R](scope: Scope, f: fn(Scope) -> A fails E uses { R }) -> A
+  fails E
+  uses { R } {
+  with ending = Ending(Scope(l: scope.l, ends: cell([]))), _turned = Turning(scope.l, False) {
+    f(ending.scope())
+  }
+}
+
+## A scope that ends with `scope`, or before it.
+pub fn inner(scope: Scope) -> Scope {
+  within = apart(scope)
+  end_with(scope, within)
+  within
+}
+
+## Ends `inner` when `scope` ends.
+pub fn end_with(scope: Scope, inner: Scope) -> () {
+  add_end(scope, Within(inner))
+}
+
+## A scope that does not end with `scope`: the caller sees to it, with `end_with` or `on_end`.
+pub fn apart(scope: Scope) -> Scope {
+  Scope(l: scope.l, ends: cell([]))
+}
+
+## Ends what was kept in `scope`, the last first. The scope is empty then, and can be used again.
+pub fn end(scope: Scope) -> () {
+  ends = read(scope.ends)
+  write(scope.ends, [])
+  ends.each(
+    |it| it match {
+      Stops(me) -> {
+        write(me.mood, OVER)
+        read(me.reads).each(|source| unread(source, me))
+        write(me.reads, [])
+      }
+      Hushes(id)    -> change(scope.l.heard, Map.empty(), |heard| heard.remove(id))
+      Within(inner) -> end(inner)
+      Calls(f)      -> f(())
+      Closes(stop)  -> Runtime.close(stop)
+    },
+  )
+}
+
+## Calls `f` when `scope` ends.
+pub fn on_end[R: Immediate](scope: Scope, f: fn() -> () fails {} uses { R }) -> () uses { R } {
+  add_kept(scope, Calls(Kernel.bound(|_| f())))
+}
+
+## Runs `f` as a task until it returns or `scope` ends, which interrupts it.
+pub fn spawn[R](scope: Scope, f: fn() -> () fails {} uses { Async, R }) -> () uses { R } {
+  stop = Runtime.queue(scope.l.owner, 1)
+  add_kept(scope, Closes(stop))
+  job = Kernel.bound_task(|_| {
+    Task.race(
+      [
+        f,
+        || {
+          _ = Runtime.take(stop)
+          ()
+        },
+      ],
+    )
+  })
+  _ = Scheduler.fork(scope.l.tasks, || job(()))
+  ()
+}
+
+## Waits until the task is interrupted.
+pub fn rest(scope: Scope) -> () uses { Async } {
+  never: Runtime.Queue[()] = Runtime.queue(scope.l.owner, 1)
+  _ = Runtime.take(never)
+  ()
+}
+
+# ---- Computations ----
+
+## The states that a computation read.
+pub opaque type Reads(sources: List[Source])
+
+## Whether nothing was read, so the result never changes.
+pub fn is_empty(reads: Reads) -> Bool {
+  reads.sources.is_empty()
+}
+
+## Runs `f`, and returns its result with the states that it read, for `follow`.
+pub fn compute[A, R: Immediate](scope: Scope, f: fn() -> A fails {} uses { R }) -> (A, Reads)
+  uses { R } {
+  l = scope.l
+  (computing, left, fresh, latest) = noted(l)
+  value = note(l, [], f)
+  reads = read(l.fresh).reverse()
+  note_again(l, computing, left, fresh, latest)
+  (value, Reads(sources: reads))
+}
+
+## Each time that one of `reads` changes, runs `f` again and gives `next` its result, with what `next`
+## returned the last time, at first `from`. Then what counts is what `f` read this time.
+##
+## Computations run in the order in which `follow` was called, so one that keeps others in a scope,
+## and ends that scope when it runs again, is to call `follow` before them. Does nothing if `reads` is
+## empty.
+##
+## `next` can use effects that wait, for the tasks that it starts (`spawn`). It does not wait itself:
+## nothing else would run meanwhile.
+pub fn follow[A, B, Q: Immediate, R](
+  scope: Scope,
+  reads: Reads,
+  f: fn() -> A fails {} uses { Q },
+  from: B,
+  next: fn(B, A) -> B fails {} uses { R },
+) -> ()
+  uses { Q, R } {
+  if !reads.sources.is_empty() {
+    l = scope.l
+    place = cell(from)
+    me = Follower(
+      id: next_id(l),
+      again: Kernel.bound(|me: Follower| {
+        value = again(l, me, f)
+        write(place, next(read(place), value))
+      }),
+      reads: cell(reads.sources),
+      mood: cell(FRESH),
+    )
+    add_kept(scope, Stops(me))
+    reads.sources.each(|source| read_by(source, me))
+  }
+}
+
+## Runs what follows the states that changed, until nothing is left to run.
+pub fn settle(scope: Scope) -> () {
+  l = scope.l
+  loop next() {
+    if !read(l.news).is_empty() {
+      news = in_order(read(l.news))
+      write(l.news, [])
+      write(l.queue, merged(read(l.queue), news))
+    }
+    read(l.queue) match {
+      [] -> ()
+      [me, ..rest] -> {
+        write(l.queue, rest)
+        if read(me.mood) == STALE {
+          write(me.mood, FRESH)
+          again = me.again
+          again(me)
+        }
+        next()
+      }
+    }
+  }
+}
+
+fn noted(l: Loop) -> (Bool, List[Source], List[Source], Int) {
+  (read(l.computing), read(l.left), read(l.fresh), read(l.latest))
+}
+
+fn note_again(
+  l: Loop,
+  computing: Bool,
+  left: List[Source],
+  fresh: List[Source],
+  latest: Int,
+) -> () {
+  write(l.computing, computing)
+  write(l.left, left)
+  write(l.fresh, fresh)
+  write(l.latest, latest)
+}
+
+## Runs `f`, and notes the states that it reads. The last time, it read `left`.
+fn note[A, R](l: Loop, left: List[Source], f: fn() -> A fails {} uses { R }) -> A uses { R } {
+  note_again(l, True, left, [], 0)
+  f()
+}
+
+fn again[A, R](l: Loop, me: Follower, f: fn() -> A fails {} uses { R }) -> A uses { R } {
+  (computing, left, fresh, latest) = noted(l)
+  value = note(l, read(me.reads), f)
+  if !(read(l.left).is_empty() && read(l.fresh).is_empty()) {
+    reads_others(me, read(l.left), read(l.fresh))
+  }
+  note_again(l, computing, left, fresh, latest)
+  value
+}
+
+## The computation that runs now, if any, read `source`.
+fn seen(l: Loop, source: Source) -> () {
+  if read(l.computing) && read(l.latest) != source.id {
+    write(l.latest, source.id)
+    fresh = read(l.fresh)
+    read(l.left) match {
+      [next, ..rest] where next.id == source.id && fresh.is_empty() -> write(l.left, rest)
+      _ -> write(l.fresh, [source, ..fresh])
+    }
+  }
+}
+
+## `source` changed.
+fn wrote(l: Loop, source: Source) -> () {
+  read(source.readers).each(|_, reader| {
+    if read(reader.mood) == FRESH {
+      write(reader.mood, STALE)
+      write(l.news, [reader, ..read(l.news)])
+    }
+  })
+}
+
+## From some point on, `me` read `fresh` and not `left`.
+fn reads_others(me: Follower, left: List[Source], fresh: List[Source]) -> () {
+  before = read(me.reads)
+  same = before.take(before.length() - left.length())
+  now = List.append(same, fresh.reverse())
+  ids = Set.from_list(now.map(|source| source.id))
+  left.each(|source| if !Set.contains(ids, source.id) { unread(source, me) })
+  fresh.each(|source| read_by(source, me))
+  write(me.reads, now)
+}
+
+fn read_by(source: Source, me: Follower) -> () {
+  change(source.readers, Map.empty(), |readers| readers.insert(me.id, me))
+}
+
+fn unread(source: Source, me: Follower) -> () {
+  change(source.readers, Map.empty(), |readers| readers.remove(me.id))
+}
+
+## Sorts by number. Mostly, they are in the reverse order.
+fn in_order(news: List[Follower]) -> List[Follower] {
+  loop next(left: news, done: []) {
+    (left, done) match {
+      ([], _)           -> done
+      ([me, ..left], [first, ..]) where me.id > first.id -> List.append(left.reverse(), [me])
+        |> List.append(done)
+        |> List.sort_by(|a, b| Ord.compare(a.id, b.id))
+      ([me, ..left], _) -> next(left, [me, ..done])
+    }
+  }
+}
+
+## Both in one, by number. Often, all of `news` goes near the start of `queue`.
+fn merged(queue: List[Follower], news: List[Follower]) -> List[Follower] {
+  loop next(a: queue, b: news, done: []) {
+    (a, b) match {
+      ([], _)                                   -> done.fold(b, |all, me| [me, ..all])
+      (_, [])                                   -> done.fold(a, |all, me| [me, ..all])
+      ([x, ..rest], [y, ..]) where x.id <= y.id -> next(rest, b, [x, ..done])
+      (_, [y, ..rest])                          -> next(a, rest, [y, ..done])
+    }
+  }
+}
+
+# ---- States ----
+
+## A value that computations follow, and that the holder of a scope changes.
+pub opaque type Held[S](l: Loop, source: Source, at: Cell[S])
+
+## A new value.
+pub fn held[S](scope: Scope, value: S) -> Held[S] {
+  Held(
+    l: scope.l,
+    source: Source(id: next_id(scope.l), readers: cell(Map.empty())),
+    at: cell(value),
+  )
+}
+
+## The value. The computation that calls this follows it.
+pub fn get[S](held: Held[S]) -> S {
+  seen(held.l, held.source)
+  read(held.at)
+}
+
+## The value, for a computation that does not follow it.
+pub fn peek[S](held: Held[S]) -> S {
+  read(held.at)
+}
+
+## Sets the value. Those that follow it run in `settle`, also when it is the same value.
+pub fn put[S](held: Held[S], value: S) -> () {
+  write(held.at, value)
+  wrote(held.l, held.source)
+}
+
+## Nothing follows it any more: for a value that is gone together with all that read it.
+pub fn forget[S](held: Held[S]) -> () {
+  write(held.source.readers, Map.empty())
+}
+
+## A new state, which is written with a ticket.
+pub handler Writable[S](held: Held[S]): ReadState[S] + WriteState[S] {
+  init(scope: Scope, initial: S) { Self(held: held(scope, initial)) }
+
+  fn get() { get(self.held) }
+  fn set(_, value) { put(self.held, value) }
+  fn update(_, f) { put(self.held, f(read(self.held.at))) }
+}
+
+## A value to read, which something else decides.
+pub handler Readable[S](held: Held[S]): ReadState[S] {
+  init(held: Held[S]) { Self(held:) }
+
+  fn get() { get(self.held) }
+}
+
+## The result of `f`, for as long as `scope`. Those that follow it run only when it is another.
+pub fn memo[S: Eq, R: Immediate](scope: Scope, f: fn() -> S fails {} uses { R }) -> Held[S]
+  uses { R } {
+  (value, reads) = compute(scope, f)
+  it = held(scope, value)
+  follow(scope, reads, f, (), |_, value| if value != peek(it) { put(it, value) })
+  it
+}
+
+## What `work` returns for the result of `key`, or None until it does. When `key` has another result,
+## it is None again, and what `work` still returns for the one before is ignored.
+pub fn fetched[K, V, Q: Immediate, R](
+  scope: Scope,
+  key: fn() -> K fails {} uses { Q },
+  work: fn(K) -> V fails {} uses { Async, R },
+) -> Held[Option[V]]
+  uses { Q, R } {
+  (first, reads) = compute(scope, key)
+  wanted = cell(first)
+  # How often there was a key. If it is more when the answer is there, that is for one before.
+  asked = cell(1)
+  news = Runtime.queue(scope.l.owner, 1)
+  it = held(scope, None)
+  follow(scope, reads, key, (), |_, key| {
+    write(wanted, key)
+    write(asked, read(asked) + 1)
+    if peek(it).is_some() { put(it, None) }
+    _ = Runtime.try_offer(news, ())
+  })
+  spawn(scope, || {
+    loop next(done: 0) {
+      now = read(asked)
+      if now != done {
+        value = work(read(wanted))
+        if read(asked) == now {
+          put(it, Some(value))
+          settle(scope)
+        }
+      } else {
+        _ = Runtime.take(news)
+      }
+      next(now)
+    }
+  })
+  it
+}
+
+# ---- What happens ----
+
+## Calls `f` with a ticket to write states. Those that follow them run in `settle`.
+##
+## `f` keeps nothing in a scope from outside of it, which is a defect: what is kept there could hold
+## the ticket, and write the states that it follows. It can in one that it opens (`within`).
+pub fn turn[A, R: Immediate](scope: Scope, f: fn(EventTicket) -> A fails {} uses { R }) -> A
+  uses { Reactive, R } {
+  rx <- Reactive
+  with _turned = Turning(scope.l, True) { f(rx.event_ticket(KEY)) }
+}
+
+## Calls `f` each time that `id` happens, until `scope` ends. There is one for each `id`.
+pub fn listen[R: Immediate](scope: Scope, id: Int, f: fn() -> () fails {} uses { R }) -> ()
+  uses { R } {
+  f = Kernel.bound(|_| f())
+  add_kept(scope, Hushes(id))
+  change(scope.l.heard, Map.empty(), |heard| heard.insert(id, f))
+}
+
+## `id` happened. Does nothing if nothing listens to it.
+pub fn happened(scope: Scope, id: Int) -> () {
+  Map.get(read(scope.l.heard), id) match {
+    Some(f) -> f(())
+    None    -> ()
+  }
+}
