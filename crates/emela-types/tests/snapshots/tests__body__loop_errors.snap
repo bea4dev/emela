@@ -28,6 +28,6 @@ method: fn(Int) -> Int
 `a` DuplicateArg { label: "a" }
 `"a"` mismatch: expected `Int`, found `String`
 `j` UnknownLabel { callee: "go", label: "j" }
-`go(1, 2)` WrongArgCount { callee: Some("go"), expected: 1, found: 2 }
+`go(1, 2)` WrongArgCount { callee: Some("go"), expected: 1, optional: 0, found: 2 }
 `loop go(i: n) -> String { "a" }` mismatch: expected `Int`, found `String`
 `go` type `Int` has no fields (`go`)

@@ -49,6 +49,7 @@ pub(crate) fn lower_item(resolver: &mut Resolver<'_>, pending: Pending) {
         call_update: None,
         fors: Vec::new(),
         defaults_allowed: false,
+        piped_call: None,
     };
     let item = match &pending.item {
         ast::Item::Import(_) => return,
@@ -222,6 +223,8 @@ struct Lower<'r, 'a> {
     /// Set while the parameters of a top-level fn are lowered: only they may have a default
     /// value (experimental).
     defaults_allowed: bool,
+    /// The call on the right of the pipe being lowered: the left side is its first argument.
+    piped_call: Option<TextRange>,
 }
 
 /// The handler whose init is being lowered ([`Lower::init_of`]).

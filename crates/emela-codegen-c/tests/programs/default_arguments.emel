@@ -1,0 +1,41 @@
+# Default values of parameters (experimental, calyx-reloaded): a direct call, a pipe and a method
+# call that leave a parameter out pass its default value.
+type Price(yen: Int)
+
+type Bag[A](items: List[A])
+
+fn off(price: Price, rate: Int = 10, floor: Int = 0) -> Int { price.yen - rate + floor }
+
+fn two(a: Int = 1, b: Int = 2) -> Int { a * 10 + b }
+
+fn three(a: Int, b: Int = 2, c: Int = 3) -> Int { a * 100 + b * 10 + c }
+
+fn count[A](bag: Bag[A], more: List[A] = [], twice: Bool = False) -> Int {
+  bag.items.length() + more.length() * (if twice { 2 } else { 1 })
+}
+
+fn shown(price: Price, f: fn(Int) -> String = |n| "#{n} yen") -> String { f(price.yen) }
+
+fn seen(name: String, value: Int) -> Int {
+  _ = dbg(name)
+  value
+}
+
+fn told(price: Price, a: Int, b: Int = seen_b(), c: Int = 0) -> Int { price.yen + a + b + c }
+
+fn seen_b() -> Int { 1000 }
+
+fn main() {
+  p = Price(100)
+  bag = Bag([1, 2])
+  _ = dbg((two(), two(3), two(b: 4), three(1), three(1, c: 9)))
+  _ = dbg((5 |> two, 5 |> two(), 5 |> two(7), 5 |> (two(b: 8))))
+  _ = dbg((1 |> three, 1 |> three(4), 1 |> three(4, 5), 1 |> three(c: 9)))
+  _ = dbg((p.off(), p.off(20), p.off(20, 5), p.off(floor: 1), p.off(floor: 2, rate: 1)))
+  _ = dbg((7 |> p.off, 7 |> p.off(3), 7 |> p.off(floor: 3), p |> off))
+  _ = dbg((bag.count(), bag.count([3]), bag.count([3], twice: True), bag |> count))
+  _ = dbg((p.shown(), p.shown(|n| "#{n}"), p |> shown))
+  _ = dbg([p, Price(5)].map(|q| q.off()))
+  _ = dbg(p.told(c: seen("c", 1), a: seen("a", 2)))
+  ()
+}

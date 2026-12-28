@@ -16,5 +16,5 @@ f: fn(Int) -> Int
   c: {unknown}
 `n` MissingLocalFnParamType { param: "n" }
 `c` UnknownLabel { callee: "sub", label: "c" }
-`sub(1)` WrongArgCount { callee: Some("sub"), expected: 2, found: 1 }
+`sub(1)` WrongArgCount { callee: Some("sub"), expected: 2, optional: 0, found: 1 }
 `double` type `Int` has no fields (`double`)

@@ -123,7 +123,11 @@ impl BodyInfer<'_> {
         };
 
         self.callee_uses = Some(f.uses.clone());
-        let slots = self.check_args(callee_name, labels, &f.params, args, span);
+        let optional = match &program.exprs[callee].kind {
+            ExprKind::Path(Res::Def(def)) => program.param_defaults.get(*def).map_or(0, Vec::len),
+            _ => 0,
+        };
+        let slots = self.check_args(callee_name, labels, &f.params, optional, args, span);
         self.calls.insert(expr, slots);
 
         f.ret

@@ -102,6 +102,8 @@ pub enum DiagnosticKind {
     WrongArgCount {
         callee: Option<SmolStr>,
         expected: usize,
+        /// How many of the parameters have a default value.
+        optional: usize,
         found: usize,
     },
     /// E3103.

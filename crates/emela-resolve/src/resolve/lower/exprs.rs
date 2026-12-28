@@ -1080,7 +1080,10 @@ impl Lower<'_, '_> {
                 self.update(callee, args, base)
             }
             None => {
-                let args = self.with_defaults(callee, args, node.text_range());
+                let range = node.text_range();
+                let piped = usize::from(self.piped_call == Some(range));
+                let args = self.with_defaults(callee, args, piped, range);
+                self.method_defaults(callee, range);
                 ExprKind::Call { callee, args }
             }
         }
@@ -1089,11 +1092,13 @@ impl Lower<'_, '_> {
     /// `args` of a call of `callee`, with a call of the hidden fn added as the argument of each
     /// parameter that has a default value and is not passed (experimental,
     /// [`crate::resolve::Resolver::param_defaults`]). Only a callee written as the name of the fn
-    /// (`f(...)`, `M.f(...)`, the call markup is desugared to) gets them.
+    /// (`f(...)`, `M.f(...)`, the call markup is desugared to) gets them. `piped` is the number of
+    /// arguments that come before `args`: the left side of a pipe.
     pub(super) fn with_defaults(
         &mut self,
         callee: ExprId,
         mut args: Vec<Arg>,
+        piped: usize,
         range: TextRange,
     ) -> Vec<Arg> {
         let ExprKind::Path(Res::Def(def)) = &self.r.expr(callee).kind else {
@@ -1102,7 +1107,7 @@ impl Lower<'_, '_> {
         let Some(defaults) = self.r.param_defaults.get(def).cloned() else {
             return args;
         };
-        let positional = args.iter().filter(|a| a.label.is_none()).count();
+        let positional = piped + args.iter().filter(|a| a.label.is_none()).count();
         for (index, name, hidden) in defaults {
             let passed = index < positional
                 || args
@@ -1111,24 +1116,56 @@ impl Lower<'_, '_> {
             if passed {
                 continue;
             }
-            let path = self.alloc_expr(ExprKind::Path(Res::Def(hidden)), range);
-            let value = self.alloc_expr(
-                ExprKind::Call {
-                    callee: path,
-                    args: Vec::new(),
-                },
-                range,
-            );
-            args.push(Arg {
-                label: Some(Label {
-                    name,
-                    span: self.span(range),
-                }),
-                value,
-                punned: false,
-            });
+            args.push(self.default_arg(name, hidden, range));
         }
         args
+    }
+
+    /// The argument `name: hidden()`, where `hidden` gives the default value of a parameter.
+    fn default_arg(&mut self, name: SmolStr, hidden: DefId, range: TextRange) -> Arg {
+        let path = self.alloc_expr(ExprKind::Path(Res::Def(hidden)), range);
+        let value = self.alloc_expr(
+            ExprKind::Call {
+                callee: path,
+                args: Vec::new(),
+            },
+            range,
+        );
+        self.r.program.default_args.insert(value, ());
+        Arg {
+            label: Some(Label {
+                name,
+                span: self.span(range),
+            }),
+            value,
+            punned: false,
+        }
+    }
+
+    /// Records what a method call of `callee` (`x.f`) may leave out
+    /// ([`crate::hir::Program::method_defaults`]). The first parameter is x, which is passed.
+    fn method_defaults(&mut self, callee: ExprId, range: TextRange) {
+        let ExprKind::Field { name, .. } = &self.r.expr(callee).kind else {
+            return;
+        };
+        let Some(fns) = self.r.fns_with_defaults.get(&name.name).cloned() else {
+            return;
+        };
+        let mut found = Vec::new();
+        for def in fns {
+            let defaults = self.r.param_defaults[&def].clone();
+            let args: Vec<(usize, Arg)> = defaults
+                .into_iter()
+                .filter(|(index, ..)| *index > 0)
+                .map(|(index, name, hidden)| (index, self.default_arg(name, hidden, range)))
+                .collect();
+            if !args.is_empty() {
+                found.push((def, args));
+            }
+        }
+        if !found.is_empty() {
+            self.r.program.method_defaults.insert(callee, found);
+        }
     }
 
     /// The value of the shorthand `name:` of a named argument, short for `name: name`.
@@ -1503,7 +1540,6 @@ impl Lower<'_, '_> {
 
     fn binary(&mut self, node: &SyntaxNode) -> ExprKind {
         let lhs = self.child_expr(node, 0);
-        let rhs = self.child_expr(node, 1);
         let op = node
             .children_with_tokens()
             .filter_map(|e| e.into_token())
@@ -1527,7 +1563,34 @@ impl Lower<'_, '_> {
                 })
             })
             .unwrap_or(BinaryOp::Add);
+        let rhs = match op {
+            BinaryOp::Pipe => self.piped_into(node),
+            _ => self.child_expr(node, 1),
+        };
         ExprKind::Binary { op, lhs, rhs }
+    }
+
+    /// The right side of a pipe. `x |> f` is `f(x)` (spec 6.7): where `f` has default values, it
+    /// becomes `x |> f(b: ...)`.
+    fn piped_into(&mut self, node: &SyntaxNode) -> ExprId {
+        let mut call = node.children().filter(|c| is_expr(c.kind())).nth(1);
+        while let Some(paren) = call.as_ref().filter(|c| c.kind() == PAREN_EXPR) {
+            call = paren.children().find(|c| is_expr(c.kind()));
+        }
+        let call = call.filter(|c| c.kind() == CALL_EXPR);
+        let outer = std::mem::replace(&mut self.piped_call, call.map(|c| c.text_range()));
+        let rhs = self.child_expr(node, 1);
+        self.piped_call = outer;
+        if matches!(self.r.expr(rhs).kind, ExprKind::Call { .. }) {
+            return rhs;
+        }
+        let range = node.text_range();
+        self.method_defaults(rhs, range);
+        let args = self.with_defaults(rhs, Vec::new(), 1, range);
+        if args.is_empty() {
+            return rhs;
+        }
+        self.alloc_expr(ExprKind::Call { callee: rhs, args }, range)
     }
 
     /// The top-level pattern of an escape arm is an error constructor (spec 7.3).

@@ -16,6 +16,12 @@ impl<'a> Lowerer<'a> {
     pub(super) fn call(&mut self, id: ExprId, callee: ExprId, written: Vec<ExprId>) -> Expr {
         let span = self.hir.exprs[id].span;
         let slots = &self.types.calls[id];
+        // A method call that leaves out a parameter with a default value: the value is evaluated
+        // after the arguments that are written.
+        let added = (slots.iter().flatten().copied())
+            .filter(|&arg| self.hir.default_args.get(arg).is_some() && !written.contains(&arg))
+            .collect::<Vec<_>>();
+        let written = [written, added].concat();
         let positions: Vec<usize> = written
             .iter()
             .map(|&arg| {

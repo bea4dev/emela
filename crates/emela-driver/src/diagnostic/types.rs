@@ -233,15 +233,16 @@ impl Diagnostic {
             TypeDiagnosticKind::WrongArgCount {
                 callee,
                 expected,
+                optional,
                 found,
             } => (
                 Severity::Error,
                 Some(code::WRONG_COUNT),
-                match callee {
-                    Some(callee) => format!(
+                match (callee, takes(*expected, *optional)) {
+                    (Some(callee), expected) => format!(
                         "wrong number of arguments: `{callee}` takes {expected}, found {found}"
                     ),
-                    None => format!(
+                    (None, expected) => format!(
                         "wrong number of arguments: this function takes {expected}, found {found}"
                     ),
                 },
@@ -1916,6 +1917,15 @@ fn host_entry(context: &EffectContext) -> Option<String> {
         EffectContext::Export { name, hosts } if !hosts.is_empty() => Some(format!("`{name}`")),
         EffectContext::Export { .. } => Some("the host of an exported function".to_owned()),
         EffectContext::Declared | EffectContext::Const | EffectContext::LayerArg(_) => None,
+    }
+}
+
+/// The number of arguments that a function of `params` parameters takes, `optional` of which have a
+/// default value: `3`, or `1 to 3`.
+fn takes(params: usize, optional: usize) -> String {
+    match optional {
+        0 => params.to_string(),
+        _ => format!("{} to {params}", params - optional),
     }
 }
 

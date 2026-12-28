@@ -163,11 +163,27 @@ impl BodyInfer<'_> {
             Some(sig) => Some(sig.labels.iter().skip(1).cloned().collect()),
             None => fn_parts(program, def).map(|p| param_labels(program, &p.params[1..])),
         };
+        // The parameters that have a default value and are not passed.
+        let defaults = (program.method_defaults.get(callee).into_iter().flatten())
+            .find(|(of, _)| *of == def)
+            .map_or(&[][..], |(_, defaults)| defaults);
+        let mut all = args.to_vec();
+        let positional = 1 + args.iter().filter(|a| a.label.is_none()).count();
+        let passed = |arg: &Arg| {
+            (args.iter().filter_map(|a| a.label.as_ref()))
+                .any(|l| arg.label.as_ref().is_some_and(|own| own.name == l.name))
+        };
+        all.extend(
+            (defaults.iter())
+                .filter(|(index, arg)| *index >= positional && !passed(arg))
+                .map(|(_, arg)| arg.clone()),
+        );
         let slots = self.check_args(
             Some(&name.name),
             labels.as_deref(),
             &params[1..],
-            args,
+            defaults.len(),
+            &all,
             span,
         );
         self.calls

@@ -128,7 +128,7 @@ impl Lower<'_, '_> {
                 punned: false,
             });
         }
-        let args = self.with_defaults(callee, args, range);
+        let args = self.with_defaults(callee, args, 0, range);
         self.alloc_expr(ExprKind::Call { callee, args }, range)
     }
 

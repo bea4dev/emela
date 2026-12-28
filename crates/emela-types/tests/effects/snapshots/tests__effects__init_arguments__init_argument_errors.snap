@@ -14,8 +14,8 @@ handler Untyped: use {}
 `(1)` UnexpectedInitArgs { name: "FakeKv", kind: "handler", parens: false }
 `(1)` UnexpectedInitArgs { name: "AppLive", kind: "layer", parens: true }
 `(1)` UnexpectedInitArgs { name: "AuditKv", kind: "label", parens: false }
-`("a")` WrongArgCount { callee: Some("RemoteKv"), expected: 2, found: 1 }
-`("a", 1, 2)` WrongArgCount { callee: Some("RemoteKv"), expected: 2, found: 3 }
+`("a")` WrongArgCount { callee: Some("RemoteKv"), expected: 2, optional: 0, found: 1 }
+`("a", 1, 2)` WrongArgCount { callee: Some("RemoteKv"), expected: 2, optional: 0, found: 3 }
 `tries` UnknownLabel { callee: "RemoteKv", label: "tries" }
 `url` DuplicateArg { label: "url" }
 `1` mismatch: expected `String`, found `Int`

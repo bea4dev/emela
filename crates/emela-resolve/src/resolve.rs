@@ -140,6 +140,8 @@ pub(crate) struct Resolver<'a> {
     /// name and the hidden fn that gives the value. A call that names the fn and does not pass
     /// such a parameter gets a call of the hidden fn as that argument.
     pub(crate) param_defaults: FxHashMap<DefId, Vec<(usize, SmolStr, DefId)>>,
+    /// The fns of [`Self::param_defaults`], by name.
+    pub(crate) fns_with_defaults: FxHashMap<SmolStr, Vec<DefId>>,
     /// The hidden fns of [`Self::param_defaults`], with the index of their parameter.
     pub(crate) default_fns: FxHashMap<DefId, usize>,
     diagnostics: Vec<Diagnostic>,
@@ -262,6 +264,7 @@ impl<'a> Resolver<'a> {
             inner_handlers: FxHashMap::default(),
             variants,
             param_defaults: FxHashMap::default(),
+            fns_with_defaults: FxHashMap::default(),
             default_fns: FxHashMap::default(),
             diagnostics: Vec::new(),
         }
@@ -729,6 +732,10 @@ impl<'a> Resolver<'a> {
                 }
                 if !written.is_empty() {
                     self.program.param_defaults.insert(def, written);
+                    self.fns_with_defaults
+                        .entry(name.clone())
+                        .or_default()
+                        .push(def);
                 }
             }
             if matches!(kind, DefKind::Effect | DefKind::Trait) {

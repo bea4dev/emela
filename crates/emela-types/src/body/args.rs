@@ -11,13 +11,15 @@ use crate::ty::{CapElem, CapId, Row, RowElem, Tag, Ty};
 impl BodyInfer<'_> {
     /// Assigns `args` to the parameters `params` ([`Self::assign_args`]), reports a wrong number
     /// of them at `span` (E3101), checks each argument against its parameter's type and infers
-    /// the extra ones (spec 6.2). Returns the arguments in parameter order. Shared by calls and
+    /// the extra ones (spec 6.2). `optional` is how many of the parameters have a default value.
+    /// Returns the arguments in parameter order. Shared by calls and
     /// the arguments of init (`[effect.handler]`).
     pub(super) fn check_args(
         &mut self,
         callee_name: Option<&SmolStr>,
         labels: Option<&[Option<SmolStr>]>,
         params: &[Ty],
+        optional: usize,
         args: &[Arg],
         span: Span,
     ) -> Vec<Option<ExprId>> {
@@ -33,7 +35,10 @@ impl BodyInfer<'_> {
                 kind: DiagnosticKind::WrongArgCount {
                     callee: callee_name.cloned(),
                     expected: params.len(),
-                    found: args.len(),
+                    optional,
+                    found: (args.iter())
+                        .filter(|a| self.program.default_args.get(a.value).is_none())
+                        .count(),
                 },
             });
         }

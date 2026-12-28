@@ -947,6 +947,10 @@ impl ModuleItems {
     }
 }
 
+/// A fn with default values, and an argument for each, with the index of its parameter
+/// ([`Program::method_defaults`]).
+pub type FnDefaults = (DefId, Vec<(usize, Arg)>);
+
 #[derive(Debug, Default, Clone)]
 pub struct Program {
     pub defs: Arena<DefData>,
@@ -992,6 +996,12 @@ pub struct Program {
     /// index of each such parameter and the value as written. For the IDE and `emela doc`; calls
     /// get the values through hidden fns (`name$param`).
     pub param_defaults: ArenaMap<DefId, Vec<(usize, SmolStr)>>,
+    /// The arguments that stand for a parameter that a call leaves out: calls of the hidden fns.
+    pub default_args: ArenaMap<ExprId, ()>,
+    /// The callee `x.f` of a call or on the right of a pipe → each fn named `f` with default
+    /// values, and the arguments for them, with the index of their parameter. Which fn is called
+    /// is known only once the type of x is (`[type.rules]`), and so are the arguments to add.
+    pub method_defaults: ArenaMap<ExprId, Vec<FnDefaults>>,
     /// For a [`DefKind::Opener`] (experimental): the fn that `with x = Name(args) { body }` calls,
     /// and its last parameter, which takes `|x| { body }`.
     pub openers: ArenaMap<DefId, (DefId, SmolStr)>,

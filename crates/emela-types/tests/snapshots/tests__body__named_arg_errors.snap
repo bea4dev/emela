@@ -14,7 +14,7 @@ f: ∀ E(g), R(g). fn(fn(Int) -> Int fails E(g) uses { R(g) }) -> Int fails E(g)
   e: Int
 `prot` UnknownLabel { callee: "connect", label: "prot" }
 `host` DuplicateArg { label: "host" }
-`connect(port: "no")` WrongArgCount { callee: Some("connect"), expected: 2, found: 1 }
+`connect(port: "no")` WrongArgCount { callee: Some("connect"), expected: 2, optional: 0, found: 1 }
 `"no"` mismatch: expected `Int`, found `String`
 `value` UnknownLabel { callee: "Some", label: "value" }
 `x` LabelOnUnnamedCallee { label: "x" }
