@@ -10,10 +10,19 @@ Linux（x86_64，glibc 2.35 以降）と macOS（Apple silicon）．
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bea4dev/emela/calyx-reloaded/install.sh |
-  EMELA_REPO=bea4dev/emela EMELA_VERSION=0.30.0-calyx.1 sh
+  EMELA_REPO=bea4dev/emela EMELA_VERSION=0.30.0-calyx.2 sh
 ```
 
 `~/.emela/bin/emela` に入る（公式の emela と同じ場所なので，入れ替わる．別にするなら `EMELA_INSTALL_DIR` を付ける）．
+
+### v0.30.0-calyx.1 から直したこと
+
+- 引数に渡した effect alias（`drain(q)`）を，渡した先が持ち帰ると，with が終わった後の handler を呼べていた．その呼び出しの間だけのものにし，持ち帰ると E4405 になる
+- `Std.Reactive` が WASM で trap していた
+- 自分や同じ組の fn を，引数名を付けて，または既定値のある引数を省いて呼ぶと，E3103 になっていた
+- 集合の型引数が 2 つある型で，通るはずのプログラムが E3201 や E4301 になる場合があった
+- 集合の型引数を渡すだけの宣言が後ろにあると，「not supported yet」になっていた
+- `emela new` が `[pome].emela` に，書けない番号（`0.30.0-calyx.1`）を書いていた
 
 ### 変わったこと
 

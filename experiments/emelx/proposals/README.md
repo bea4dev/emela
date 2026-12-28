@@ -1,6 +1,6 @@
 # 公式へ送るときの下書き
 
-`calyx-reloaded` の変更を emela-lang に送るための下書き．まだどこにも送っていない．
+`calyx-reloaded` の変更を emela-lang に送るための，はじめの下書き．実際に送ったものは，emela-lang/emela#1364〜#1366 と #1369，emela-lang/spec#98〜#100 と #102〜#104 にある．
 
 言語や std の意味を変えるものは，[emela-lang/spec](https://github.com/emela-lang/spec) に提案し，Core team の 2 人が承認すると採用になる．`spec/` と `tools/spec` はその写しで，このリポジトリの PR で変えると CI が失敗する．提案は `ready for review` にする前に英語にする．
 
