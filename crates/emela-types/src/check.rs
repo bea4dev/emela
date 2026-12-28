@@ -12,10 +12,10 @@ use emela_resolve::hir::{
     Stmt, StrPart, TypeKind,
 };
 use la_arena::ArenaMap;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 
-use crate::body::{BodyInfer, HandlerFacts};
+use crate::body::{BodyInfer, BodyTypes, HandlerFacts};
 use crate::check::program_types::ProgramTypes;
 use crate::check::scc::strongly_connected;
 use crate::decl::layer;
@@ -135,30 +135,33 @@ pub fn check_program_with(program: &Program, options: &CheckOptions) -> ProgramT
     let mut waiting_parts = Vec::new();
     let mut non_suspending_bodies = Vec::new();
     for group in groups(program, &sigs) {
-        let mut infer = BodyInfer::new(
-            program,
-            &types.ty_table,
-            &sigs,
-            HandlerFacts {
-                uses: &types.handler_uses,
-                fails: &types.handler_fails,
-                layer_ty_args: &types.layer_ty_args,
-                layer_members: &types.layer_members,
-                layer_cap_args: &types.layer_cap_args,
-            },
-            &closed,
-            &builtins,
-            &types.traits,
-        );
-        for &def in &group {
-            if sigs.get(def).is_none() {
-                infer.declare(def);
+        let body = infer_group(|not_quantified| {
+            let mut infer = BodyInfer::new(
+                program,
+                &types.ty_table,
+                &sigs,
+                HandlerFacts {
+                    uses: &types.handler_uses,
+                    fails: &types.handler_fails,
+                    layer_ty_args: &types.layer_ty_args,
+                    layer_members: &types.layer_members,
+                    layer_cap_args: &types.layer_cap_args,
+                },
+                &closed,
+                &builtins,
+                &types.traits,
+                not_quantified,
+            );
+            for &def in &group {
+                if sigs.get(def).is_none() {
+                    infer.declare(def);
+                }
             }
-        }
-        for &def in &group {
-            infer.infer_def(def);
-        }
-        let body = infer.finish();
+            for &def in &group {
+                infer.infer_def(def);
+            }
+            infer.finish()
+        });
         for (def, sig) in body.inferred {
             sigs.insert(def, sig);
         }
@@ -275,6 +278,22 @@ pub fn check_program_with(program: &Program, options: &CheckOptions) -> ProgramT
     let shadowed = shadowing::check(program, &types);
     types.diags.extend(shadowed);
     types
+}
+
+/// Infers a group with `infer`, which is given the closures and local fns that their written
+/// parameter types do not quantify (`[type.rules]`). Whether one lets a capability that it
+/// receives leave is known only once the sets are solved, so the group is inferred again without
+/// quantifying those that do. That only makes more sets flow together, so one that let a
+/// capability leave still does, and this ends.
+fn infer_group(infer: impl Fn(&FxHashSet<ExprId>) -> BodyTypes) -> BodyTypes {
+    let mut not_quantified = FxHashSet::default();
+    loop {
+        let body = infer(&not_quantified);
+        if body.letting_leave.is_empty() {
+            return body;
+        }
+        not_quantified.extend(body.letting_leave.iter().copied());
+    }
 }
 
 /// Orders the definitions to infer (fns with bodies, consts, handlers, layers, trait default

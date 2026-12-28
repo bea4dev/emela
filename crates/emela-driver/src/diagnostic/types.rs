@@ -59,7 +59,7 @@ impl Diagnostic {
                 format!("capability `{cap}` leaves the handler `{handler}`"),
                 String::new(),
             ),
-            emela_types::LeakFrom::Quantified => (
+            emela_types::LeakFrom::Quantified { .. } => (
                 format!(
                     "capability `{cap}` leaves the function that received it: a function of a quantified type cannot return what it receives"
                 ),
@@ -67,9 +67,9 @@ impl Diagnostic {
             ),
         };
         let mut out = Diagnostic::error(message).with_code(code::CAPABILITY_LEAK);
-        if matches!(from, emela_types::LeakFrom::Quantified) {
+        if matches!(from, emela_types::LeakFrom::Quantified { unwritten: true }) {
             out = out.with_help(
-                "a closure with a name takes a capability-bound value of anyone if the type of its parameter is written: `f = |t: Ticket| ...`",
+                "a closure with a name takes a value of any capability if the type of its parameter is written: `add = |t: Ticket| ...`",
             );
         }
         if let Some(span) = diagnostic.span.and_then(span_of) {

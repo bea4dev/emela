@@ -1,0 +1,19 @@
+---
+source: crates/emela-types/tests/capabilities.rs
+expression: "run(r#\"\neffect Desk {\n  fn stamp() -> Ticket\n}\n\ntype Ticket(n: Int) uses Desk\n\nhandler Clerk: Desk {\n  fn stamp() { Ticket(1) }\n}\n\nfn pressed[Q](f: fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q } {\n  with desk = Clerk {\n    f(desk.stamp())\n  }\n}\n\nfn keeps() {\n  with desk = Clerk {\n    with kept = State([desk.stamp()]) {\n      keep = |t: Ticket| kept.set([t])\n      pressed(keep)\n    }\n  }\n}\n\nfn worth(t: Ticket) -> Int { t.n }\n\nfn unwritten() {\n  with sum = State(0) {\n    add = |t| sum.set(sum.get() + worth(t))\n    pressed(add)\n  }\n}\n\"#)"
+---
+pressed: ∀ Q. fn(fn(Ticket) -> () fails {} uses { Q }) -> () uses { Q }
+  f: fn(Ticket) -> () uses { '0 }
+  desk: use Desk
+keeps: fn() -> () uses { any }
+  desk: use Desk
+  kept: use State[List[Ticket]]
+  t: Ticket
+  keep: fn(Ticket) -> () uses { any, kept, desk }
+worth: fn(Ticket) -> Int
+  t: Ticket
+unwritten: fn() -> ()
+  sum: use State[Int]
+  t: Ticket
+  add: fn(Ticket) -> () uses { sum }
+`t` CapabilityLeak { cap: "any", from: Quantified { unwritten: false }, made_at: None }

@@ -52,6 +52,9 @@ mod with;
 
 /// The result of inferring one group of definitions. Types have unification bindings followed.
 pub(crate) struct BodyTypes {
+    /// The closures and local fns quantified by their written parameter types that let a
+    /// capability they receive leave (`[type.rules]`).
+    pub(crate) letting_leave: FxHashSet<ExprId>,
     pub(crate) exprs: SparseMap<ExprId, Ty>,
     pub(crate) pats: SparseMap<PatId, Ty>,
     pub(crate) locals: SparseMap<LocalId, Ty>,
@@ -229,6 +232,12 @@ pub(crate) struct BodyInfer<'a> {
     /// their unknown sets ([`CapId::Rigid`]) are removed from the R of the body, since the R of
     /// such a type has them.
     quantified_lambdas: FxHashMap<ExprId, Vec<CapElem>>,
+    /// The closures and local fns (by their bodies) that are not quantified by their written
+    /// parameter types, since they let a capability that they receive leave (`[type.rules]`).
+    not_quantified: &'a FxHashSet<ExprId>,
+    /// Those that are, and those of them that let one leave.
+    self_quantified: FxHashSet<ExprId>,
+    letting_leave: FxHashSet<ExprId>,
     /// Lambda expressions → the set variables of their type's error and effect sets, which
     /// include the body's E and R (`body/errors.rs`, `body/effects.rs`).
     lambda_rows: SparseMap<ExprId, (RowVar, RowVar)>,
@@ -463,6 +472,7 @@ impl<'a> BodyInfer<'a> {
         closed: &'a FxHashMap<DefId, EffectContext>,
         builtins: &'a Builtins,
         traits: &'a Traits,
+        not_quantified: &'a FxHashSet<ExprId>,
     ) -> Self {
         let ctx = InferCtx::with_error_tags(ty_table.error_tags());
         BodyInfer {
@@ -483,6 +493,9 @@ impl<'a> BodyInfer<'a> {
             defs: Vec::new(),
             lambda_rows: SparseMap::new(),
             quantified_lambdas: FxHashMap::default(),
+            not_quantified,
+            self_quantified: FxHashSet::default(),
+            letting_leave: FxHashSet::default(),
             local_fns: SparseMap::new(),
             pending_handlers: Vec::new(),
             handler_bodies: Vec::new(),
@@ -1080,6 +1093,7 @@ impl<'a> BodyInfer<'a> {
             type_rows.insert(expr, rows);
         }
         BodyTypes {
+            letting_leave: self.letting_leave,
             exprs,
             pats,
             locals,

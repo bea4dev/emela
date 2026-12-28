@@ -1113,6 +1113,11 @@ impl BodyInfer<'_> {
                 .into_iter()
                 .partition(|e| matches!(e, RowElem::Cap(_)));
             if !caps.is_empty() {
+                for e in &caps {
+                    if let RowElem::Cap(cap) = e {
+                        self.note_leaving(cap);
+                    }
+                }
                 match &c.origin {
                     Origin::Coerce { span, def, swapped } => {
                         let params = def.map(|d| self.def_params(d)).unwrap_or_default();
@@ -2014,10 +2019,21 @@ impl BodyInfer<'_> {
         }
     }
 
+    /// `cap` goes where it cannot be. If it is what a closure receives because its written
+    /// parameter types quantify it, the closure is not quantified (`[type.rules]`).
+    fn note_leaving(&mut self, cap: &CapElem) {
+        if let CapId::Rigid { binder, .. } = cap.id
+            && self.self_quantified.contains(&binder)
+        {
+            self.letting_leave.insert(binder);
+        }
+    }
+
     /// E4405 for the capability `cap` at `span`, once per capability: the first place found is
     /// where it leaves.
     pub(super) fn push_leak(&mut self, cap: &CapElem, span: Option<Span>) {
         let program = self.program;
+        self.note_leaving(cap);
         let (from, made_at) = match cap.id {
             CapId::Item { with, item } => {
                 let made_at = match &program.exprs[with].kind {
@@ -2063,7 +2079,12 @@ impl BodyInfer<'_> {
                 LeakFrom::Call(self.receiving_callee(binder)),
                 Some(program.exprs[binder].span),
             ),
-            CapId::Quant(_) | CapId::Skolem(_) => (LeakFrom::Quantified, None),
+            CapId::Quant(_) | CapId::Skolem(_) => (
+                LeakFrom::Quantified {
+                    unwritten: self.not_quantified.is_empty(),
+                },
+                None,
+            ),
         };
         let kind = DiagnosticKind::CapabilityLeak {
             cap: cap.name.clone(),

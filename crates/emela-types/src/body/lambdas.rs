@@ -32,11 +32,18 @@ impl BodyInfer<'_> {
     /// and its R are not known yet.
     ///
     /// With a capability type (`use E`) among them it is not quantified: the set of capabilities
-    /// is inferred from what it is called with.
+    /// is inferred from what it is called with. Nor is one that lets a capability it receives
+    /// leave: what `|t: Ticket| t` returns has the capability, so it takes those of one. That is
+    /// known once the body is checked, and the definition is then inferred again
+    /// ([`crate::check::check`]).
     fn quantified_by_params(
         &mut self,
+        binder: ExprId,
         params: impl Iterator<Item = Option<TypeId>>,
     ) -> Option<FnTy> {
+        if self.not_quantified.contains(&binder) {
+            return None;
+        }
         let params: Vec<_> = params.collect();
         params.iter().flatten().next()?;
         let mut scope = Scope {
@@ -77,7 +84,10 @@ impl BodyInfer<'_> {
         let ret = self.ctx.new_var();
         let fails = Row::var(self.ctx.new_row_var());
         match Ty::func_sets(params, ret, fails, Row::from_elems(quantified)) {
-            Ty::Fn(f) => Some(*f),
+            Ty::Fn(f) => {
+                self.self_quantified.insert(binder);
+                Some(*f)
+            }
             _ => None,
         }
     }
@@ -161,8 +171,10 @@ impl BodyInfer<'_> {
         }
         // As for a closure ([`Self::infer_lambda`]).
         let mut rigid = Vec::new();
-        let own = self.quantified_by_params(f.sig.params.iter().map(|p| p.ty));
-        if let Some(own) = own.filter(|_| !is_loop) {
+        let own = (!is_loop)
+            .then(|| self.quantified_by_params(f.body, f.sig.params.iter().map(|p| p.ty)))
+            .flatten();
+        if let Some(own) = own {
             let opened = Ty::Fn(Box::new(own)).open_quant(&mut |index, c| {
                 let cap = CapElem {
                     id: CapId::Rigid {
@@ -270,7 +282,7 @@ impl BodyInfer<'_> {
         // Nothing says what the closure is passed to: the parameter types written on it do.
         let on_its_own = from_outside.is_none();
         let expected_fn =
-            from_outside.or_else(|| self.quantified_by_params(params.iter().map(|p| p.ty)));
+            from_outside.or_else(|| self.quantified_by_params(expr, params.iter().map(|p| p.ty)));
         // Checked against a function type that quantifies capability sets, the closure receives
         // an unknown set for each (`[type.rules]`): a capability of its own scope.
         let quantified = expected_fn.as_ref().is_some_and(|f| f.quantifies());
