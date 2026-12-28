@@ -1129,6 +1129,210 @@ fn a_host_can_have_a_loop_of_its_own() {
     assert_eq!(output.code, 0);
 }
 
+/// Two fibers that always have something to do, so that the host only gets turns between them. The
+/// loop of the window goes on meanwhile, and so does that of a dialog that a callback opens in it.
+const NESTED_C: &str = r#"#include <poll.h>
+#include <stdio.h>
+#include <time.h>
+
+#include "emela.h"
+
+static int64_t now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static const char *asked = "";
+
+void host_ask(const char *what) {
+  asked = what[0] == 'd' ? "dialog" : "window";
+}
+
+/* The window has not been asked to close. */
+bool host_goes(void) { return asked[0] != 'w'; }
+
+/* Until it is asked to, or too long. */
+static void its_loop(em_task *task, void *ctx) {
+  const char *name = ctx;
+  int64_t end = now() + 20000;
+  int turns = 0;
+  bool more = false;
+  printf("%s opens\n", name);
+  while (em_run_ready() && asked != name && now() < end) {
+    em_wait waits[8];
+    struct pollfd fds[8];
+    int64_t ms;
+    size_t n = em_waits(waits, 8, &ms);
+    turns++;
+    if (ms == 0) more = true;
+    for (size_t i = 0; i < n; i++) {
+      fds[i] = (struct pollfd){waits[i].fd, waits[i].writes ? POLLOUT : POLLIN, 0};
+    }
+    poll(fds, (nfds_t)n, ms < 0 || ms > 1000 ? 1000 : (int)ms);
+  }
+  printf("%s closes%s%s\n", name, now() < end ? "" : ", too late", turns > 1 && more ? "" : ", no turns");
+  em_complete_unit(task);
+}
+
+void host_window(em_task *task) { em_after(0, task, its_loop, "window"); }
+void host_dialog(em_task *task) { em_after(5, task, its_loop, "dialog"); }
+"#;
+
+const NESTED_EMEL: &str = r##"import Std.Clock.{Clock, SystemClock}
+import Std.Console.{Console, SystemConsole}
+import Std.Queue.{Queue}
+import Std.Task.{Tasks}
+
+@external(c, "./host.c", "host_window")
+suspend fn host_window() -> ()
+
+@external(c, "./host.c", "host_dialog")
+suspend fn host_dialog() -> ()
+
+@external(c, "./host.c", "host_ask")
+fn host_ask(name: String) -> ()
+
+@external(c, "./host.c", "host_goes")
+fn host_goes() -> Bool
+
+effect Host {
+  suspend fn window() -> ()
+  suspend fn dialog() -> ()
+  fn ask(name: String) -> ()
+  fn goes() -> Bool
+}
+
+handler HostLoop: Host {
+  fn window() { host_window() }
+  fn dialog() { host_dialog() }
+  fn ask(name) { host_ask(name) }
+  fn goes() { host_goes() }
+}
+
+fn main() {
+  with SystemConsole, SystemClock, HostLoop {
+    console <- Console
+    clock <- Clock
+    host <- Host
+    with ping = Queue(capacity: 1), pong = Queue(capacity: 1), tasks = Tasks() {
+      tasks.start(|| {
+        loop next(goes: True) {
+          ping.offer(goes)
+          if pong.take() { next(host.goes()) }
+        }
+      })
+      tasks.start(|| {
+        loop next() {
+          goes = ping.take()
+          pong.offer(goes)
+          if goes { next() }
+        }
+      })
+      window = tasks.start(|| host.window())
+      dialog = tasks.start(|| host.dialog())
+      clock.sleep(40)
+      console.print_line("slept")
+      host.ask("dialog")
+      dialog.join()
+      clock.sleep(20)
+      host.ask("window")
+      window.join()
+    }
+    console.print_line("done")
+  }
+}
+"##;
+
+#[test]
+fn loops_of_the_host_nest_and_leave_no_fiber_behind() {
+    if !have_cc() {
+        return;
+    }
+    let (dir, input) = disk_project("host-loops", NESTED_EMEL, NESTED_C);
+    let options = RunOptions {
+        out_dir: dir.join("out"),
+        js_host: emela_driver::js_host_program(),
+        args: Vec::new(),
+        output: Output::Capture,
+    };
+    let (analysis, output) = run(
+        &OsFs,
+        &input,
+        &mut Lower::default().with_target(Target::Native),
+        &mut leak_checked(),
+        &options,
+        |_, _| {},
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(codes(&analysis), []);
+    let output = output.unwrap();
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(
+        text(&output.stdout),
+        "window opens\ndialog opens\nslept\ndialog closes\nwindow closes\ndone\n"
+    );
+    assert_eq!(output.code, 0);
+}
+
+/// An external function runs inside Emela code, so the host cannot run fibers from there.
+#[test]
+fn a_loop_of_the_host_does_not_begin_in_an_external_function() {
+    if !have_cc() {
+        return;
+    }
+    let (dir, input) = disk_project(
+        "host-loop-inside",
+        r#"@external(c, "./host.c", "host_now")
+suspend fn host_now() -> ()
+
+effect Host {
+  suspend fn now() -> ()
+}
+
+handler HostNow: Host {
+  fn now() { host_now() }
+}
+
+fn main() {
+  with HostNow {
+    host <- Host
+    host.now()
+  }
+}
+"#,
+        r#"#include "emela.h"
+
+void host_now(em_task *task) {
+  em_run_ready();
+  em_complete_unit(task);
+}
+"#,
+    );
+    let options = RunOptions {
+        out_dir: dir.join("out"),
+        js_host: emela_driver::js_host_program(),
+        args: Vec::new(),
+        output: Output::Capture,
+    };
+    let (analysis, output) = run(
+        &OsFs,
+        &input,
+        &mut Lower::default().with_target(Target::Native),
+        &mut leak_checked(),
+        &options,
+        |_, _| {},
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(codes(&analysis), []);
+    let output = output.unwrap();
+    assert_eq!(
+        text(&output.stderr),
+        "emela: em_run_ready was called while Emela code is running\n"
+    );
+    assert_ne!(output.code, 0);
+}
+
 #[test]
 fn suspend_externals_misbehaving() {
     if !have_cc() {

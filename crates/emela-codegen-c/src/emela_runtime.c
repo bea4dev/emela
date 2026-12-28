@@ -1904,6 +1904,8 @@ void em_kernel_enter(em_ref state) {
 
 /* The functions to call after a turn of the event loop (`em_run`). */
 static em_vec em_laters = {NULL, 0, 0};
+/* How many were taken from its start so far. */
+static uint64_t em_laters_taken = 0;
 
 void em_kernel_later(em_ref f) {
   em_dup(f);
@@ -2398,6 +2400,10 @@ static bool em_on_runtime_thread(void) {
   return pthread_equal(pthread_self(), em_runtime_thread) != 0;
 }
 
+/* Whether a callback of the event loop runs, and no Emela code in it: where the host may enter a
+ * loop of its own (`em_run_ready`). */
+static bool em_host_turn = false;
+
 static void em_require_runtime_thread(const char *function) {
   if (!em_on_runtime_thread()) {
     fprintf(stderr, "emela: %s was called outside the runtime's thread\n", function);
@@ -2632,8 +2638,11 @@ static void em_task_deliver(em_htask *t) {
   em_ref done = c->done;
   c->done = NULL;
   if (done != NULL) {
+    bool was = em_host_turn;
+    em_host_turn = false;
     ((void (*)(em_ref, int32_t))em_closure_fn(done))(done, c->result.mode == EM_THROW);
     em_drop(done);
+    em_host_turn = was;
   }
   em_drop(o);
 }
@@ -2973,7 +2982,10 @@ static void em_reg_fire(em_reg *g) {
   void *ctx = g->ctx;
   em_reg_unlink(g);
   em_reg_remove(g);
+  bool was = em_host_turn;
+  em_host_turn = true;
   cb(h, ctx);
+  em_host_turn = was;
 }
 
 /* One turn of the event loop: waits (unless `block` is false) for the first timer, a file
@@ -3051,7 +3063,10 @@ size_t em_waits(em_wait *to, size_t cap, int64_t *ms) {
                    : (em_wait){em_fds.items[i - 1]->fd, em_fds.items[i - 1]->kind == EM_REG_WRITE};
   }
   *ms = -1;
-  if (em_timers.len > 0) {
+  if (em_laters.len > 0) {
+    /* `em_run_ready` left some work. */
+    *ms = 0;
+  } else if (em_timers.len > 0) {
     int64_t d = em_timers.items[0]->at - em_now_ms();
     *ms = d < 0 ? 0 : d;
   }
@@ -3141,28 +3156,45 @@ static void em_task_fail_run(em_ref message) {
   em_sched->abandon(state);
 }
 
-/* Calls what `Kernel.later` was given before the turn of the event loop. */
+/* Calls what `Kernel.later` was given before the turn of the event loop.
+ *
+ * It stays in `em_laters` during the turn: a callback may enter a loop of the host
+ * (`em_run_ready`), which then calls it, and the fibers that wait for it do not have to wait for
+ * the end of that loop. */
 static void em_run_laters(void) {
-  em_vec fs = em_laters;
-  em_laters = (em_vec){NULL, 0, 0};
+  uint64_t limit = em_laters_taken + em_laters.len;
   em_loop_turn(false);
-  for (size_t i = 0; i < fs.len; i++) {
-    if (!em_run_over) em_call0(fs.items[i], EM_REPR_VOID);
-    em_drop(fs.items[i]);
+  while (em_laters_taken < limit && em_laters.len > 0) {
+    em_ref f = em_laters.items[0];
+    em_laters.len--;
+    memmove(em_laters.items, em_laters.items + 1, em_laters.len * sizeof(em_ref));
+    em_laters_taken++;
+    if (!em_run_over) em_call0(f, EM_REPR_VOID);
+    em_drop(f);
   }
-  em_vec_free(&fs);
 }
+
+/* How long `em_run_ready` goes on while fibers let the host have a turn, in milliseconds. A part of
+ * a frame, so that a window goes on being drawn. */
+#define EM_READY_MS 4
 
 bool em_run_ready(void) {
   em_require_runtime_thread("em_run_ready");
   if (!em_in_run || em_run_over) return false;
+  if (!em_host_turn) {
+    fprintf(stderr, "emela: em_run_ready was called while Emela code is running\n");
+    abort();
+  }
+  em_host_turn = false;
   em_loop_now = em_now_ms();
+  int64_t until = em_loop_now + EM_READY_MS;
   do {
     /* Turns that find nothing to do are most of them, and each would ask the system. */
     if (em_laters.len > 0) em_run_laters();
     else if (em_loop_ready()) em_loop_turn(false);
     else em_loop_collect();
-  } while (!em_run_over && em_laters.len > 0);
+  } while (!em_run_over && em_laters.len > 0 && em_now_ms() < until);
+  em_host_turn = true;
   return !em_run_over;
 }
 
